@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>STARFORGE — Neon Furnace Arcade</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body {
+    background: #05030c;
+    color: #e8eef5;
+    font-family: "Courier New", ui-monospace, monospace;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    padding: 12px;
+  }
+  #wrap {
+    position: relative;
+    width: min(960px, 96vw);
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: auto;
+    background: #070512;
+    border: 2px solid #ff7a2e;
+    border-radius: 10px;
+    box-shadow: 0 0 34px rgba(255, 122, 46, 0.35), 0 0 90px rgba(255, 60, 20, 0.18);
+  }
+  .hidden { display: none !important; }
+
+  /* ---- overlays over the canvas ---- */
+  .overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    background: rgba(5, 3, 12, 0.55);
+    border-radius: 10px;
+    padding: 20px;
+    z-index: 5;
+  }
+  .game-title {
+    font-size: clamp(48px, 9vw, 88px);
+    font-weight: bold;
+    letter-spacing: 0.12em;
+    line-height: 1;
+    color: #fff3b0;
+    text-shadow:
+      0 0 12px #ffb03c,
+      0 0 34px #ff7a2e,
+      0 0 70px #ff3c14;
+  }
+  .tagline {
+    margin-top: 10px;
+    font-size: clamp(14px, 2.2vw, 19px);
+    color: #ffd23c;
+    letter-spacing: 0.06em;
+  }
+  .volume {
+    margin-top: 14px;
+    font-size: clamp(12px, 1.8vw, 15px);
+    color: #7de3ff;
+    background: rgba(0, 0, 0, 0.55);
+    border: 1px solid rgba(125, 227, 255, 0.5);
+    border-radius: 20px;
+    padding: 7px 18px;
+  }
+  .howto {
+    margin-top: 16px;
+    max-width: 640px;
+    background: rgba(0, 0, 0, 0.6);
+    border: 1px solid rgba(255, 176, 60, 0.55);
+    border-radius: 10px;
+    padding: 12px 18px;
+    font-size: clamp(12px, 1.8vw, 14px);
+    line-height: 1.85;
+    text-align: left;
+  }
+  .howto b { color: #ffd23c; }
+  .red { color: #ff4d2e; } .blue { color: #2ec8ff; }
+  .gold { color: #ffd23c; } .gray { color: #9aa3ad; }
+  .big-btn {
+    margin-top: 20px;
+    font-family: inherit;
+    font-size: clamp(22px, 3.4vw, 30px);
+    font-weight: bold;
+    letter-spacing: 0.1em;
+    color: #1a0a00;
+    background: linear-gradient(180deg, #fff3b0, #ffb03c 55%, #ff7a2e);
+    border: none;
+    border-radius: 12px;
+    padding: 16px 58px;
+    cursor: pointer;
+    box-shadow: 0 0 26px rgba(255, 150, 50, 0.75), 0 6px 0 #a31200;
+  }
+  .big-btn:hover { filter: brightness(1.12); }
+  .big-btn:active { transform: translateY(3px); box-shadow: 0 0 26px rgba(255, 150, 50, 0.75), 0 2px 0 #a31200; }
+  .hint { margin-top: 12px; font-size: 12px; color: #9aa3ad; }
+  .best { margin-top: 10px; font-size: 14px; font-weight: bold; color: #ffd23c; letter-spacing: 0.08em; min-height: 0; }
+  .best:empty { display: none; }
+
+  #final-stats { margin-top: 12px; font-size: 16px; line-height: 1.9; color: #e8eef5; }
+  #final-stats b { color: #ffd23c; }
+  .over-title { font-size: clamp(40px, 7vw, 64px); font-weight: bold; color: #ff6b81;
+    text-shadow: 0 0 18px rgba(255, 60, 80, 0.8); letter-spacing: 0.08em; }
+
+  /* ---- bestiary panel ---- */
+  #bestiary-panel {
+    position: absolute;
+    inset: 0;
+    z-index: 6;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(5, 3, 12, 0.72);
+    border-radius: 10px;
+    padding: 16px;
+  }
+  .b-card {
+    width: min(760px, 94%);
+    background: #0c0a1c;
+    border: 2px solid #2ec8ff;
+    border-radius: 12px;
+    box-shadow: 0 0 30px rgba(46, 200, 255, 0.35);
+    padding: 18px 20px;
+    text-align: left;
+  }
+  .b-card h2 { color: #7de3ff; font-size: 24px; letter-spacing: 0.1em; text-align: center; }
+  .b-card .b-sub { text-align: center; color: #9aa3ad; font-size: 12px; margin: 6px 0 12px; }
+  .b-row {
+    display: grid;
+    grid-template-columns: 16px 170px 170px 1fr 90px;
+    gap: 10px;
+    align-items: center;
+    padding: 9px 4px;
+    border-top: 1px solid rgba(255, 255, 255, 0.09);
+    font-size: 13px;
+  }
+  .b-dot { width: 14px; height: 14px; border-radius: 50%; display: inline-block; }
+  .b-name { font-weight: bold; }
+  .b-effect { color: #e8eef5; }
+  .b-counter { color: #9aa3ad; font-size: 12px; }
+  .b-count { text-align: right; color: #ffd23c; }
+  .b-foot { margin-top: 10px; font-size: 12px; color: #9aa3ad; text-align: center; }
+  .b-close {
+    display: block;
+    margin: 14px auto 0;
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: bold;
+    color: #0c0a1c;
+    background: #7de3ff;
+    border: none;
+    border-radius: 8px;
+    padding: 9px 26px;
+    cursor: pointer;
+  }
+
+  /* ---- footer buttons ---- */
+  #controls {
+    display: flex;
+    gap: 10px;
+    justify-content: center;
+    margin-top: 12px;
+    flex-wrap: wrap;
+  }
+  .ctl-btn {
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: bold;
+    letter-spacing: 0.05em;
+    color: #e8eef5;
+    background: #171226;
+    border: 1px solid #ff7a2e;
+    border-radius: 8px;
+    padding: 9px 16px;
+    cursor: pointer;
+  }
+  .ctl-btn:hover { background: #241a38; }
+  #keys-line { margin-top: 10px; font-size: 12px; color: #9aa3ad; text-align: center; line-height: 1.7; }
+  #keys-line b { color: #ffd23c; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game" width="960" height="640"></canvas>
+
+  <div id="title-screen" class="overlay">
+    <div class="game-title">STARFORGE</div>
+    <div class="tagline">Catch the falling fire. Feed the furnace. Don't let the core melt down.</div>
+    <div class="volume">6 meteorite types &nbsp;·&nbsp; 5 power-ups &nbsp;·&nbsp; Forge Warden boss every 5 waves &nbsp;·&nbsp; boon drafts &nbsp;·&nbsp; endless waves &nbsp;·&nbsp; solar flares</div>
+    <div id="best-line" class="best"></div>
+    <div class="howto">
+      <b>HOW TO PLAY</b><br>
+      <b>← →</b> or <b>A / D</b> or <b>mouse</b> — move the furnace ship<br>
+      <span class="red">● RED</span> fuel — catch to score (+100) but it heats the core (+8)<br>
+      <span class="blue">● BLUE</span> coolant — catch to cool down (−12 heat)<br>
+      <span class="gold">● GOLD</span> +300 pts, <span class="gray">● GRAY SLAG</span> — DODGE it, a hit costs a life (a close brush pays +25 graze)<br>
+      <b>SPACE</b> — vent coolant (−25 heat, 5s cooldown) &nbsp;·&nbsp; <b>B</b> — bestiary &nbsp;·&nbsp; <b>P</b> — pause<br>
+      <b>Every 5th wave</b> — the <b>FORGE WARDEN</b> arrives: catch <b style="color:#b44dff">PURPLE</b> volatile cores to break its armor (5 hits)<br>
+      <b>After every wave</b> — draft 1 of 3 forge boons with <b>1 / 2 / 3</b> or a click
+    </div>
+    <button id="start-btn" class="big-btn">▶ &nbsp;START FORGING</button>
+    <div class="hint">or press ENTER — the furnace is already hot</div>
+  </div>
+
+  <div id="gameover-screen" class="overlay hidden">
+    <div class="over-title">FURNACE DOWN</div>
+    <div class="tagline">The core went cold — but the forge remembers every run.</div>
+    <div id="final-stats"></div>
+    <button id="restart-btn" class="big-btn">↻ &nbsp;FORGE AGAIN</button>
+    <div class="hint">or press ENTER</div>
+  </div>
+
+  <div id="bestiary-panel" class="hidden">
+    <div class="b-card">
+      <h2>☄ METEORITE BESTIARY</h2>
+      <div class="b-sub">Every rock has an effect — and a counter. Press B or CLOSE to return to the forge.</div>
+      <div id="bestiary-rows"></div>
+      <button id="bestiary-close" class="b-close">CLOSE [B]</button>
+    </div>
+  </div>
+</div>
+
+<div id="controls">
+  <button id="bestiary-btn" class="ctl-btn">☄ BESTIARY [B]</button>
+  <button id="mute-btn" class="ctl-btn">🔊 SOUND ON</button>
+</div>
+<div id="keys-line">
+  <b>← → / A D / mouse</b> move &nbsp;·&nbsp; <b>SPACE</b> vent coolant &nbsp;·&nbsp; <b>B</b> bestiary &nbsp;·&nbsp; <b>P</b> pause &nbsp;·&nbsp; <b>M</b> mute &nbsp;·&nbsp; <b>1/2/3</b> choose a forge boon<br>
+  Catch red to score, catch blue to cool down, don't let the core hit 100%. Every 5th wave, break the Forge Warden with purple cores.
+</div>
+
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>

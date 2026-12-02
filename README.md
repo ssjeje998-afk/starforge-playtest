@@ -11,6 +11,12 @@ make.fun arcade game bounty.
 - Background music (procedural synthwave) with an on-screen toggle and M key;
   forge upgrades and achievements persist between runs; difficulty select and
   a guided tutorial.
+- Round 3: danger you can read at a glance (flashing slag, LIFE LOST drama,
+  danger levels, heartbeat, faster music), stakes (scrap at risk, close-call
+  bonuses, "one more run" hooks on the game-over screen), escalating slag
+  punishment with a fairness floor (a dodge gap always exists), five rotating
+  crisis kinds (meteor shower, furnace surge, meltdown countdown, splitter
+  rocks, boss barrages), and 9 languages (🌐 button or L key).
 
 **Play it here:** https://ssjeje998-afk.github.io/starforge-playtest/
 
@@ -21,5 +27,5 @@ submission lives at https://github.com/ssjeje998-afk/starforge-arcade
 The game is fully self-contained: plain canvas 2D, no libraries, no network
 requests, playable offline in a desktop browser.
 
-Current build: round 2 (submission commit
+Current build: round 3, playtest only (the submission repo stays at
 `810332e7831090868af8b563c8c1dd4b9a001e0f`).

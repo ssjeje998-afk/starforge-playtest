@@ -47,6 +47,9 @@
     border-radius: 10px;
     padding: 20px;
     z-index: 5;
+    /* Translated title/game-over screens run taller (German, French) —
+       let the overlay scroll instead of clipping. */
+    overflow-y: auto;
   }
   .game-title {
     font-size: clamp(40px, 7vw, 64px);
@@ -112,6 +115,9 @@
   #final-stats b { color: #ffd23c; }
   .over-title { font-size: clamp(40px, 7vw, 64px); font-weight: bold; color: #ff6b81;
     text-shadow: 0 0 18px rgba(255, 60, 80, 0.8); letter-spacing: 0.08em; }
+  /* Longest game-over titles (German/French) shrink so they stay on one
+     line instead of wrapping over the HUD behind the overlay. */
+  html[lang="de"] .over-title, html[lang="fr"] .over-title { font-size: clamp(32px, 5.5vw, 50px); }
 
   /* ---- bestiary panel ---- */
   #bestiary-panel {
@@ -127,6 +133,9 @@
   }
   .b-card {
     width: min(760px, 94%);
+    /* Translated panels run taller — cap and scroll instead of clipping. */
+    max-height: 92vh;
+    overflow-y: auto;
     background: #0c0a1c;
     border: 2px solid #2ec8ff;
     border-radius: 12px;
@@ -150,6 +159,8 @@
   .b-effect { color: #e8eef5; }
   .b-counter { color: #9aa3ad; font-size: 12px; }
   .b-count { text-align: right; color: #ffd23c; }
+  .b-danger { background: rgba(255, 46, 46, 0.12); border-radius: 6px; }
+  .b-danger .b-effect { color: #ff6b81; font-weight: bold; }
   .b-foot { margin-top: 10px; font-size: 12px; color: #9aa3ad; text-align: center; }
   .b-close {
     display: block;
@@ -240,6 +251,24 @@
   .diff-selected { background: #ff7a2e; color: #1a0a00; border-color: #ffb03c; }
   .diff-easy.diff-selected { background: #2ec8ff; border-color: #7de3ff; }
   .diff-hard.diff-selected { background: #ff3c14; border-color: #ff8a3c; color: #fff; }
+  .diff-locked { opacity: 0.55; }
+  .ship-row { display: flex; gap: 10px; margin-top: 10px; align-items: center; }
+  .ship-btn {
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: bold;
+    letter-spacing: 0.05em;
+    color: #e8eef5;
+    background: #171226;
+    border: 1px solid #b44dff;
+    border-radius: 8px;
+    padding: 7px 14px;
+    cursor: pointer;
+  }
+  .ship-btn:hover { background: #241a38; }
+  .ship-selected { background: #b44dff; color: #fff; border-color: #d68dff; }
+  .ship-locked { opacity: 0.55; }
+  .goal-line { margin-top: 10px; font-size: 13px; font-weight: bold; color: #ffd23c; letter-spacing: 0.04em; }
   #scrap-line { margin-top: 10px; font-size: 13px; font-weight: bold; color: #ffd23c; letter-spacing: 0.05em; min-height: 0; }
   #scrap-line:empty { display: none; }
 
@@ -292,44 +321,51 @@
 
   <div id="title-screen" class="overlay">
     <div class="game-title">STARFORGE</div>
-    <div class="tagline">Catch the falling fire. Feed the furnace. Don't let the core melt down.</div>
-    <div class="volume">6 meteorites &nbsp;·&nbsp; 5 power-ups &nbsp;·&nbsp; 2 bosses &nbsp;·&nbsp; drafts + synergies &nbsp;·&nbsp; chains &nbsp;·&nbsp; fever &nbsp;·&nbsp; BGM &nbsp;·&nbsp; forge &nbsp;·&nbsp; achievements &nbsp;·&nbsp; 3 difficulties</div>
+    <div class="tagline" id="title-tagline">Catch the falling fire. Feed the furnace. Don't let the core melt down.</div>
+    <div class="volume" id="title-volume">6 meteorites &nbsp;·&nbsp; 5 power-ups &nbsp;·&nbsp; 2 bosses &nbsp;·&nbsp; drafts + synergies &nbsp;·&nbsp; chains &nbsp;·&nbsp; fever &nbsp;·&nbsp; BGM &nbsp;·&nbsp; forge &nbsp;·&nbsp; achievements &nbsp;·&nbsp; 3 difficulties &nbsp;·&nbsp; 3 ships</div>
     <div id="best-line" class="best"></div>
     <div id="scrap-line"></div>
     <div class="diff-row">
-      <span class="diff-label">DIFFICULTY:</span>
+      <span class="diff-label" id="diff-label">DIFFICULTY:</span>
       <button class="diff-btn diff-easy" data-diff="easy">🟢 EASY</button>
       <button class="diff-btn diff-normal diff-selected" data-diff="normal">🟡 NORMAL</button>
       <button class="diff-btn diff-hard" data-diff="hard">🔴 HARD</button>
     </div>
-    <div class="howto">
+    <div class="ship-row">
+      <span class="diff-label" id="ship-label">SHIP:</span>
+      <button class="ship-btn ship-selected" data-ship="ember">● EMBER</button>
+      <button class="ship-btn" data-ship="frost">🔒 FROST</button>
+      <button class="ship-btn" data-ship="void">🔒 VOID</button>
+    </div>
+    <div id="goal-line" class="goal-line"></div>
+    <button id="start-btn" class="big-btn">▶ &nbsp;START FORGING</button>
+    <div class="hint" id="start-hint">or press ENTER — the furnace is already hot</div>
+    <div class="howto" id="howto">
       <b>HOW TO PLAY</b><br>
       <b>← →</b> or <b>A / D</b> or <b>mouse</b> — move the furnace ship<br>
       <span class="red">● RED</span> fuel — catch to score (+100) but it heats the core (+8)<br>
       <span class="blue">● BLUE</span> coolant — catch to cool down (−12 heat)<br>
-      <span class="gold">● GOLD</span> +300 pts, <span class="gray">● GRAY SLAG</span> — DODGE it, a hit costs a life (a close brush pays +25 graze)<br>
+      <span class="gold">● GOLD</span> +300 pts, <span class="gray">● GRAY SLAG ☠</span> — <b style="color:#ff4d4d">DODGE it — a hit costs a LIFE</b> (a close brush pays +25 graze)<br>
       <b>SPACE</b> — vent coolant (−25 heat, 5s cooldown) &nbsp;·&nbsp; <b>B</b> — bestiary &nbsp;·&nbsp; <b>P</b> — pause &nbsp;·&nbsp; <b>M</b> — music on/off<br>
       <b>CHAIN</b> the same colour for bonus points — at ×8 the <b>FURNACE FEVER</b> doubles all points for 10s. Alternate <span class="red">RED</span> and <span class="blue">BLUE</span> for a <b>THERMAL SWAP +150</b>.<br>
       <b>Every 5th wave</b> — a boss arrives: the <b>FORGE WARDEN</b> (waves 5/15/25… — break it with <b style="color:#b44dff">PURPLE</b> cores) or the <b>CINDER SERPENT</b> (waves 10/20/30… — break it with <b style="color:#ffd23c">GOLD</b>)<br>
       <b>After every wave</b> — draft 1 of 3 forge boons with <b>1 / 2 / 3</b> or a click. Draft two matching boons to forge a <b>SYNERGY</b> (e.g. MAGNET + WIDE NET = TRACTOR FIELD).<br>
       <b>Scrap</b> — every run earns scrap (1 per 100 pts + bosses + waves). Spend it in the <b>FORGE</b> on permanent upgrades, and chase the <b>ACHIEVEMENTS</b> — each one pays scrap too.
     </div>
-    <button id="start-btn" class="big-btn">▶ &nbsp;START FORGING</button>
-    <div class="hint">or press ENTER — the furnace is already hot</div>
   </div>
 
   <div id="gameover-screen" class="overlay hidden">
-    <div class="over-title">FURNACE DOWN</div>
-    <div class="tagline">The core went cold — but the forge remembers every run.</div>
+    <div class="over-title" id="gameover-title">FURNACE DOWN</div>
+    <div class="tagline" id="gameover-tagline">The core went cold — but the forge remembers every run.</div>
     <div id="final-stats"></div>
     <button id="restart-btn" class="big-btn">↻ &nbsp;FORGE AGAIN</button>
-    <div class="hint">or press ENTER</div>
+    <div class="hint" id="restart-hint">or press ENTER</div>
   </div>
 
   <div id="bestiary-panel" class="hidden">
     <div class="b-card">
-      <h2>☄ METEORITE BESTIARY</h2>
-      <div class="b-sub">Every rock has an effect — and a counter. Press B or CLOSE to return to the forge.</div>
+      <h2 id="bestiary-title">☄ METEORITE BESTIARY</h2>
+      <div class="b-sub" id="bestiary-sub">Every rock has an effect — and a counter. Press B or CLOSE to return to the forge.</div>
       <div id="bestiary-rows"></div>
       <button id="bestiary-close" class="b-close">CLOSE [B]</button>
     </div>
@@ -337,8 +373,8 @@
 
   <div id="forge-panel" class="hidden">
     <div class="b-card">
-      <h2>🔧 THE FORGE — PERMANENT UPGRADES</h2>
-      <div class="b-sub">Scrap earned in every run carries over. Buy an upgrade once, keep it forever.</div>
+      <h2 id="forge-title">🔧 THE FORGE — PERMANENT UPGRADES</h2>
+      <div class="b-sub" id="forge-sub">Scrap earned in every run carries over. Buy an upgrade once, keep it forever.</div>
       <div id="forge-scrap" class="p-scrap"></div>
       <div id="forge-rows"></div>
       <button id="forge-close" class="b-close">CLOSE</button>
@@ -348,8 +384,8 @@
 
   <div id="achievements-panel" class="hidden">
     <div class="b-card">
-      <h2>🏆 ACHIEVEMENTS</h2>
-      <div class="b-sub">Milestones that pay scrap. Progress is saved between runs.</div>
+      <h2 id="ach-title">🏆 ACHIEVEMENTS</h2>
+      <div class="b-sub" id="ach-sub">Milestones that pay scrap. Progress is saved between runs.</div>
       <div id="achievements-rows"></div>
       <button id="achievements-close" class="b-close">CLOSE</button>
       <button id="achievements-start-btn" class="b-close" style="background:#ffb03c">▶ PLAY</button>
@@ -365,10 +401,9 @@
   <button id="achievements-btn" class="ctl-btn">🏆 ACHIEVEMENTS</button>
   <button id="music-btn" class="ctl-btn">🎵 MUSIC ON</button>
   <button id="mute-btn" class="ctl-btn">🔊 SFX ON</button>
+  <button id="lang-btn" class="ctl-btn">🌐 LANGUAGE</button>
 </div>
 <div id="keys-line">
-  <b>← → / A D / mouse</b> move &nbsp;·&nbsp; <b>SPACE</b> vent coolant &nbsp;·&nbsp; <b>B</b> bestiary &nbsp;·&nbsp; <b>P</b> pause &nbsp;·&nbsp; <b>M</b> music on/off &nbsp;·&nbsp; <b>1/2/3</b> choose a forge boon<br>
-  Catch red to score, catch blue to cool down, don't let the core hit 100%. Every 5th wave, a boss arrives — Warden (purple) or Serpent (gold).
 </div>
 
 <script type="module" src="./src/main.js"></script>

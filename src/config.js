@@ -124,6 +124,85 @@ export const CONFIG = {
   CATCH_DX_WIDE: 64,
   CATCH_DX_TRACTOR: 84, // WIDE NET + MAGNET HEART synergy
   CATCH_DY: 34,
+
+  // Danger / tension (round 3): the game escalates as the core runs hot
+  // or lives run low. Level 1 = DANGER (heat >= 65), level 2 = CRITICAL
+  // (heat >= 85 or last life). Higher danger means faster falls, faster
+  // music, a pulsing red edge and a heartbeat.
+  DANGER_HEAT_WARN: 65,
+  DANGER_HEAT_CRIT: 85,
+  DANGER_SPEED_1: 1.08, // fall speed multiplier at danger level 1
+  DANGER_SPEED_2: 1.15, // ...at danger level 2
+  HEARTBEAT_INTERVAL: 0.85, // seconds between heartbeat thumps at CRITICAL
+  HEARTBEAT_INTERVAL_HOT: 0.6, // ...when the core is also nearly melting
+
+  // Life-loss feedback (round 3): a lost life is an event, not a number
+  // change — red flash + hard shake + hit-stop + a big banner, impossible
+  // to mistake for losing points.
+  LIFE_LOST_FLASH: 1.2, // seconds the red life-lost flash lasts
+  LIFE_LOST_HITSTOP: 0.18, // freeze-frame after losing a life
+  LIFE_LOST_SHAKE: 0.5, // screen shake after losing a life
+
+  // Retention (round 3b): stakes and near-death escapes.
+  SCRAP_LOSS_FRACTION: 0.3, // share of the UNSECURED scrap bank lost on death
+  CLOSE_CALL_BONUS: 250, // points for escaping the 95% red line alive
+  LAST_STAND_BONUS: 500, // points for breaking a boss on your last life
+  REDLINE_HEAT: 95, // heat at which the red-line alarm sounds
+  REDLINE_SAFE_HEAT: 85, // heat below which a red line counts as escaped
+
+  // Escalating punishment (round 3c): slag gets costlier, faster and more
+  // frequent as the waves climb — the stakes visibly rise with the wave.
+  // Tier 1 = waves 1-4 (1 life), tier 2 = waves 5-9 (1 life + points),
+  // tier 3 = wave 10+ (1 life + more points, and HEAVY SLAG appears).
+  SLAG_TIER2_MIN_WAVE: 5,
+  HEAVY_SLAG_MIN_WAVE: 10,
+  SLAG_PENALTY_BASE: 100, // points per wave step in the slag penalty
+  SLAG_PENALTY_TIER3_BASE: 500, // tier-3 penalty at wave 10
+  HEAVY_SLAG_RADIUS: 26, // heavy slag is much bigger (normal: 17)
+  HEAVY_SLAG_SPEED: 0.85, // ...but falls slower: big, obvious, dodgeable
+  HEAVY_CHANCE_BASE: 0.2, // share of gray spawns that are heavy at wave 10
+  HEAVY_CHANCE_PER_WAVE: 0.03,
+  HEAVY_CHANCE_MAX: 0.5,
+  HEAVY_GRAZE_BONUS: 50, // brushing past a heavy slag pays double
+  GRAY_WEIGHT_PER_WAVE: 1.5, // gray spawn weight grows with the wave
+  GRAY_WEIGHT_MAX: 32,
+  SLAG_SPEED_PER_WAVE: 0.015, // slag fall-speed multiplier per wave
+  SLAG_SPEED_MAX: 1.3,
+
+  // Fairness floor (round 3d): difficulty climbs, but there is ALWAYS a
+  // way out. Slag is capped in number and speed so a gap always exists
+  // and the player always has reaction time; a blue is always coming
+  // when the core runs hot.
+  GRAY_MAX_ON_SCREEN_BASE: 2, // concurrent gray slag cap at wave 1
+  GRAY_MAX_ON_SCREEN_PER_WAVE: 8, // +1 to the cap every 8 waves
+  GRAY_MAX_ON_SCREEN_MAX: 4,
+  GRAY_MAX_VY: 560, // gray can never fall faster than this (0.93s to react)
+  BLUE_FLOOR_DELAY: 6, // seconds without a blue before one is forced in
+  BLUE_FLOOR_HEAT: 40, // ...only when the core is at least this hot
+  BLUE_FLOOR_RANGE: 160, // forced blue spawns within this of the ship
+
+  // Crisis variety (round 3e): five different crises, each with its own
+  // signal and its own counter. Timed crises (shower, surge) rotate one
+  // at a time, never during a boss wave; the countdown is heat-driven;
+  // splitters are a spawn variant; the barrage is boss-driven.
+  CRISIS_FIRST_AT: 18, // seconds into the run before the first timed crisis
+  CRISIS_MIN_GAP: 14, // seconds between timed crises
+  CRISIS_MAX_GAP: 22,
+  SHOWER_DURATION: 6, // dense mixed rain (spawn interval forced down)
+  SHOWER_INTERVAL: 0.22,
+  SURGE_DURATION: 8, // furnace runaway: heat climbs on its own
+  SURGE_HEAT_PER_S: 3.5,
+  MELTDOWN_COUNTDOWN: 5, // seconds to cool below 85% once the red line is crossed
+  SPLITTER_MIN_WAVE: 3,
+  SPLITTER_CHANCE: 0.12, // share of red spawns that are splitters
+  SPLITTER_RADIUS: 24,
+  FRAGMENT_RADIUS: 11,
+  FRAGMENT_POINTS: 10,
+  BARRAGE_EVERY: 4, // seconds between boss volleys
+  BARRAGE_TELEGRAPH: 0.8, // warning before the bolts fall
+  BARRAGE_BOLTS: 3, // bolts per volley, spread around the ship
+  BARRAGE_BOLT_SPEED: 380,
+  BARRAGE_SPREAD: 120,
 };
 
 // Difficulty: picked on the title screen, applies to the whole run.
@@ -149,42 +228,67 @@ export const DIFFICULTY = {
 
 export const DIFFICULTY_ORDER = ['easy', 'normal', 'hard'];
 
+// Ship skins: cosmetic variants of the forge ship, unlocked by run
+// records. The accent colour changes the ship's glow and engine flame.
+// EMBER is always unlocked; FROST and VOID are earned, and the game-over
+// screen shows exactly how close the player is to the next one.
+export const SHIPS = {
+  ember: {
+    id: 'ember', name: 'EMBER', color: '#ff7a2e', flame: '#ffb03c',
+    blurb: 'The classic forge ship — always yours.',
+  },
+  frost: {
+    id: 'frost', name: 'FROST', color: '#2ec8ff', flame: '#7de3ff',
+    blurb: 'Score 10,000 in a single run.',
+    unlock: { type: 'score', value: 10000 },
+  },
+  void: {
+    id: 'void', name: 'VOID', color: '#b44dff', flame: '#d68dff',
+    blurb: 'Reach wave 10.',
+    unlock: { type: 'wave', value: 10 },
+  },
+};
+
+export const SHIP_ORDER = ['ember', 'frost', 'void'];
+
 // The six meteorite types. `counter` is the survival advice shown in the
 // bestiary; `weight` is the spawn share (weights are normalised at spawn).
+// `glyph` is the one-character symbol drawn on every meteorite, so colour
+// is never the only channel that tells the types apart (round 3).
 export const METEOR_TYPES = {
   red: {
     id: 'red', name: 'FUEL METEORITE', color: '#ff4d2e', glow: '#ff8a3c',
-    points: 100, heat: 8, weight: 42,
+    points: 100, heat: 8, weight: 42, glyph: '▲',
     effect: '+100 pts, +8 heat',
     counter: 'Catch it to score — but watch the heat bar.',
   },
   blue: {
     id: 'blue', name: 'COOLANT METEORITE', color: '#2ec8ff', glow: '#7de3ff',
-    points: 25, heat: -12, weight: 22,
+    points: 25, heat: -12, weight: 22, glyph: '❄',
     effect: '+25 pts, −12 heat',
     counter: 'Catch it whenever the core runs hot.',
   },
   gold: {
     id: 'gold', name: 'GOLD METEORITE', color: '#ffd23c', glow: '#fff07a',
-    points: 300, heat: 12, weight: 10,
+    points: 300, heat: 12, weight: 10, glyph: '$',
     effect: '+300 pts, +12 heat',
     counter: 'Big score, big heat. Grab it, then grab a blue.',
   },
   gray: {
     id: 'gray', name: 'SLAG', color: '#9aa3ad', glow: '#c9d1d8',
-    points: 0, heat: 0, weight: 14,
-    effect: 'HIT = lose 1 life',
+    points: 0, heat: 0, weight: 14, glyph: '☠',
+    effect: '☠ HIT = LOSE 1 LIFE',
     counter: 'DODGE it. Never catch slag. Shield blocks one hit.',
   },
   green: {
     id: 'green', name: 'EMERALD CRYSTAL', color: '#3dff7a', glow: '#8dffb0',
-    points: 50, heat: -5, weight: 8,
+    points: 50, heat: -5, weight: 8, glyph: '✚',
     effect: '+50 pts, −5 heat',
     counter: 'Free points and a little cooling. Always catch.',
   },
   purple: {
     id: 'purple', name: 'VOLATILE CORE', color: '#b44dff', glow: '#d68dff',
-    points: 200, heat: 20, weight: 4,
+    points: 200, heat: 20, weight: 4, glyph: '!',
     effect: '+200 pts, +20 heat — RARE',
     counter: 'Huge score, huge heat. Only catch if heat is low.',
   },

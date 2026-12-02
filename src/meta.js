@@ -4,6 +4,9 @@
 // player's forge grows from run to run. This file is pure logic: no DOM, no
 // canvas, no clock — main.js owns the panels and toasts that show it.
 
+import { SHIPS, SHIP_ORDER } from './config.js';
+import { t, shipName } from './i18n.js';
+
 export const META_KEY = 'starforge-meta-v1';
 
 // Permanent forge upgrades. Each has 2 levels; `cost` is the scrap price
@@ -97,14 +100,81 @@ export const ACHIEVEMENT_ORDER = [
   'serpent-first', 'perfect-5', 'wave-10', 'fever-first',
 ];
 
+// Ship skins live in config.js (colours + unlock rules); this file owns
+// which ones the player has earned.
+
+/** Is this ship unlocked? EMBER is always unlocked. */
+export function isShipUnlocked(meta, id) {
+  if (id === 'ember') return true;
+  return !!(meta.ships && meta.ships[id]);
+}
+
+/** Check run records against locked ships; unlock any now earned.
+    Returns the newly unlocked ship defs. */
+export function checkShipUnlocks(meta, stats) {
+  // stats: { score, wave }
+  const unlocked = [];
+  for (const id of SHIP_ORDER) {
+    if (isShipUnlocked(meta, id)) continue;
+    const def = SHIPS[id];
+    if (!def.unlock) continue;
+    const ok = def.unlock.type === 'score'
+      ? stats.score >= def.unlock.value
+      : def.unlock.type === 'wave'
+        ? stats.wave >= def.unlock.value
+        : false;
+    if (ok) {
+      if (!meta.ships) meta.ships = {};
+      meta.ships[id] = true;
+      unlocked.push(def);
+    }
+  }
+  return unlocked;
+}
+
+/** The next visible goal: the first locked thing, or the endless chase
+    once everything is unlocked. `short` fits the in-game goal line,
+    `text` is the full sentence for the title / game-over screens. */
+export function nextGoal(meta) {
+  if (!meta.totals.hardUnlocked) {
+    return {
+      short: t('goal.hardShort'),
+      text: t('goal.hard'),
+    };
+  }
+  for (const id of SHIP_ORDER) {
+    if (!isShipUnlocked(meta, id)) {
+      const def = SHIPS[id];
+      const name = shipName(id);
+      if (def.unlock.type === 'score') {
+        return {
+          short: t('goal.shipScoreShort', { n: def.unlock.value.toLocaleString('en-US'), ship: name }),
+          text: t('goal.ship', { need: t('goal.shipScore', { n: def.unlock.value.toLocaleString('en-US') }), ship: name }),
+        };
+      }
+      return {
+        short: t('goal.shipWaveShort', { n: def.unlock.value, ship: name }),
+        text: t('goal.ship', { need: t('goal.shipWave', { n: def.unlock.value }), ship: name }),
+      };
+    }
+  }
+  const tt = meta.totals;
+  return {
+    short: t('goal.bestShort', { w: tt.bestWave, n: tt.bestScore.toLocaleString('en-US') }),
+    text: t('goal.best', { w: tt.bestWave, n: tt.bestScore.toLocaleString('en-US') }),
+  };
+}
+
 export function defaultMeta() {
   return {
     scrap: 0,
     upgrades: { hull: 0, cool: 0, magnet: 0, scoop: 0, vent: 0 },
     achievements: {},
+    ships: { ember: true },
     totals: {
       caught: 0, red: 0, perfectWaves: 0, bosses: 0,
       serpentBreaks: 0, fevers: 0, bestScore: 0, bestWave: 0, runs: 0,
+      bestFlawless: 0, closeCalls: 0, closestCall: 0, hardUnlocked: false,
     },
   };
 }
@@ -119,6 +189,7 @@ export function loadMeta() {
       scrap: typeof m.scrap === 'number' ? m.scrap : 0,
       upgrades: { ...d.upgrades, ...(m.upgrades || {}) },
       achievements: { ...(m.achievements || {}) },
+      ships: { ember: true, ...(m.ships || {}) },
       totals: { ...d.totals, ...(m.totals || {}) },
     };
   } catch (e) {

@@ -57,6 +57,27 @@ export class AudioSys {
     this.tone(90, 0.3, 'square', 0.1, 45, 0.03);
   }
 
+  /** A harsh life-lost crash: a low sawtooth plunge + a square thud +
+      a high crack — nothing like the soft point chimes, so a lost life
+      can never be mistaken for losing points. */
+  lifeLostSound() {
+    this.tone(320, 0.5, 'sawtooth', 0.22, 50);
+    this.tone(140, 0.4, 'square', 0.14, 40, 0.02);
+    this.tone(880, 0.18, 'triangle', 0.1, 220, 0);
+  }
+
+  /** Two low thumps — the heartbeat at CRITICAL danger. */
+  heartbeatSound() {
+    this.tone(58, 0.12, 'sine', 0.25, 40);
+    this.tone(52, 0.1, 'sine', 0.2, 38, 0.16);
+  }
+
+  /** A short two-tone alarm when the danger level rises to CRITICAL. */
+  dangerSound() {
+    this.tone(660, 0.12, 'square', 0.07, 880);
+    this.tone(880, 0.12, 'square', 0.07, 660, 0.14);
+  }
+
   ventSound() {
     this.tone(900, 0.35, 'sine', 0.1, 220);
   }

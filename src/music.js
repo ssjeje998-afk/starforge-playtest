@@ -57,6 +57,12 @@ export class MusicSys {
     this.timer = null;
     this.step = 0;
     this.nextTime = 0;
+    this.tempoMult = 1; // danger speeds the music up (set by main.js each frame)
+  }
+
+  /** Danger speeds the music up: 1 = normal, 1.12 = DANGER, 1.28 = CRITICAL. */
+  setTempo(mult) {
+    this.tempoMult = mult;
   }
 
   /** Create the music gain node once the AudioContext exists. */
@@ -138,7 +144,7 @@ export class MusicSys {
     }
     while (this.nextTime < ctx.currentTime + LOOKAHEAD) {
       this.scheduleStep(this.step, this.nextTime);
-      this.nextTime += STEP_DUR;
+      this.nextTime += STEP_DUR / this.tempoMult;
       this.step = (this.step + 1) % STEPS;
     }
   }

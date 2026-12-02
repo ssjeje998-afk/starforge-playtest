@@ -10,14 +10,17 @@
 // directly.
 
 import { CONFIG, METEOR_TYPES } from './config.js';
+import { t } from './i18n.js';
 
 function stageMeteorites(w, specs) {
   w.meteorites.length = 0;
   for (const s of specs) {
     w.meteorites.push({
       id: s.id, x: s.x, y: s.y,
-      vy: 110, r: 17, rot: s.rot || 0.6, spin: 0.4,
-      wobble: s.wobble || 0,
+      vy: s.vy || 110, r: s.r || 17, rot: s.rot || 0.6, spin: 0.4,
+      wobble: s.wobble || 0, heavy: s.heavy || undefined,
+      split: s.split || undefined, fragment: s.fragment || undefined,
+      vx: s.vx || undefined,
     });
   }
 }
@@ -64,7 +67,7 @@ export function installShots(api, hooks) {
         kind: 'warden', hp: 3, maxHp: 5, x: 480, y: 132, dir: 1, t: 0,
         dropTimer: 1.6, dropCount: 3,
       };
-      w.objective = { kind: 'boss', target: 5, progress: 2, label: 'Break the Forge Warden 2/5' };
+      w.objective = { kind: 'boss', target: 5, progress: 2, label: t('objective.boss', { boss: t('boss.warden') }) };
       w.ventCooldown = 0;
       w.shipX = 480;
       stageMeteorites(w, [
@@ -107,7 +110,7 @@ export function installShots(api, hooks) {
         kind: 'serpent', hp: 2, maxHp: 3, x: 480, y: 205, dir: 1, t: 1.2,
         dropTimer: 1.2, dropCount: 2,
       };
-      w.objective = { kind: 'boss', target: 3, progress: 1, label: 'Break the Cinder Serpent 1/3' };
+      w.objective = { kind: 'boss', target: 3, progress: 1, label: t('objective.boss', { boss: t('boss.serpent') }) };
       w.ventCooldown = 0;
       w.shipX = 480;
       stageMeteorites(w, [
@@ -134,7 +137,7 @@ export function installShots(api, hooks) {
       shots.gameplay();
       w.boss = null;
       w.wave = 4;
-      w.objective = { kind: 'red', target: 17, progress: 17, label: 'Smelt 17 red meteorites' };
+      w.objective = { kind: 'red', target: 17, progress: 17, label: t('objective.red', { n: 17 }) };
       w.banner = null;
       w.boons = { magnet: true };
       w.synergies = {};
@@ -151,7 +154,7 @@ export function installShots(api, hooks) {
       w.heat = 71;
       w.score = 5310;
       w.wave = 3;
-      w.objective = { kind: 'red', target: 19, progress: 11, label: 'Smelt 19 red meteorites' };
+      w.objective = { kind: 'red', target: 19, progress: 11, label: t('objective.red', { n: 19 }) };
       w.banner = { text: '☀ SOLAR FLARE!', sub: 'Meteorites fall faster — reds give +12 heat!', t: 0.4, life: 2.2 };
       stageMeteorites(w, [
         { id: 'red', x: 180, y: 130, rot: 0.3 },
@@ -204,9 +207,291 @@ export function installShots(api, hooks) {
       return 'forge';
     },
 
+    /** Round 3 — danger state: heat 88%, LAST LIFE, a slag lined up with
+        the ship (red warning lane + edge glow) and the CRITICAL label. */
+    danger() {
+      shots.gameplay();
+      w.boss = null;
+      w.heat = 88;
+      w.lives = 1;
+      w.score = 9200;
+      w.wave = 4;
+      w.objective = { kind: 'red', target: 17, progress: 9, label: t('objective.red', { n: 17 }) };
+      w.banner = null;
+      w.shipX = 480;
+      stageMeteorites(w, [
+        { id: 'gray', x: 480, y: 300, rot: 0.4 },
+        { id: 'gray', x: 260, y: 180, rot: 0.9 },
+        { id: 'red', x: 200, y: 140, rot: 0.4 },
+        { id: 'blue', x: 340, y: 230, rot: 1.1 },
+        { id: 'gold', x: 620, y: 120, rot: 0.2 },
+        { id: 'green', x: 760, y: 280, rot: 0.5 },
+      ]);
+      stagePowerups(w, [{ id: 'shield', x: 660, y: 90 }]);
+      return 'danger';
+    },
+
+    /** Round 3 — the instant after losing a life: red flash, big LIFE
+        LOST banner, the breaking heart in the HUD. */
+    lifelost() {
+      shots.gameplay();
+      w.boss = null;
+      w.heat = 42;
+      w.lives = 2;
+      w.livesBeforeHit = 3;
+      w.lifeLostT = CONFIG.LIFE_LOST_FLASH;
+      w.invulnT = 1.2;
+      w.shakeT = 0.4;
+      w.banner = {
+        text: '💔 LIFE LOST!', sub: 'Slag hit the ship — 2 lives left',
+        kind: 'life', t: 0.1, life: CONFIG.LIFE_LOST_FLASH + 0.4,
+      };
+      w.score = 6100;
+      w.wave = 3;
+      w.objective = { kind: 'red', target: 15, progress: 7, label: t('objective.red', { n: 15 }) };
+      w.shipX = 480;
+      stageMeteorites(w, [
+        { id: 'red', x: 220, y: 150, rot: 0.4 },
+        { id: 'blue', x: 360, y: 240, rot: 1.1 },
+        { id: 'gray', x: 640, y: 190, rot: 0.9 },
+        { id: 'gold', x: 760, y: 120, rot: 0.2 },
+      ]);
+      return 'lifelost';
+    },
+
+    /** Round 3 — critical heat: 93% core, red heartbeat vignette, the
+        CRITICAL label, a slag on screen. */
+    critical() {
+      shots.gameplay();
+      w.boss = null;
+      w.heat = 93;
+      w.lives = 2;
+      w.score = 11800;
+      w.wave = 6;
+      w.objective = { kind: 'red', target: 21, progress: 14, label: t('objective.red', { n: 21 }) };
+      w.banner = null;
+      w.shipX = 480;
+      stageMeteorites(w, [
+        { id: 'gray', x: 250, y: 170, rot: 0.9 },
+        { id: 'red', x: 200, y: 300, rot: 0.4 },
+        { id: 'blue', x: 420, y: 180, rot: 1.1 },
+        { id: 'red', x: 620, y: 260, rot: 0.7 },
+        { id: 'gold', x: 780, y: 140, rot: 0.2 },
+      ]);
+      return 'critical';
+    },
+
+    /** Round 3b — a survived close call: heat just back down from 97%,
+        the CLOSE CALL banner up, DANGER still pulsing at 82% heat. */
+    closecall() {
+      shots.gameplay();
+      w.boss = null;
+      w.heat = 82;
+      w.lives = 2;
+      w.closeCalls = 1;
+      w.closestCall = 97;
+      w.banner = {
+        text: '😮 CLOSE CALL!',
+        sub: 'You were 3% from meltdown — +250 pts for nerves of steel!',
+        kind: 'close', t: 0.2, life: 2.0,
+      };
+      w.score = 7400;
+      w.wave = 4;
+      w.objective = { kind: 'red', target: 17, progress: 11, label: t('objective.red', { n: 17 }) };
+      w.shipX = 480;
+      stageMeteorites(w, [
+        { id: 'red', x: 220, y: 150, rot: 0.4 },
+        { id: 'blue', x: 360, y: 240, rot: 1.1 },
+        { id: 'gray', x: 640, y: 190, rot: 0.9 },
+        { id: 'gold', x: 760, y: 120, rot: 0.2 },
+      ]);
+      return 'closecall';
+    },
+
+    /** Round 3b — the game-over screen with the "one more run" hooks:
+        wave 8 vs a best of 9, 200 pts short of the FROST ship, best
+        chain ×7, 2 close calls, scrap lost in the wreck. */
+    gameoverhooks() {
+      hooks.hideOverlays();
+      baseRun(20261202);
+      if (window.__meta) {
+        window.__meta.totals.bestScore = 8200;
+        window.__meta.totals.bestWave = 9;
+        // Stage a clean unlock state so the hooks are deterministic no
+        // matter what earlier play in this browser profile earned.
+        window.__meta.totals.hardUnlocked = true;
+        window.__meta.ships = { ember: true };
+      }
+      w.score = 9800;
+      w.wave = 8;
+      w.heat = 100;
+      w.lives = 0;
+      w.bestCombo = 5;
+      w.bestChainLen = 7;
+      w.bestFlawless = 3;
+      w.closeCalls = 2;
+      w.closestCall = 98;
+      w.bossesBroken = 1;
+      w.scrapSecured = 40;
+      w.caughtTotal = 74;
+      w.missedTotal = 5;
+      w.bestiary = { red: 38, blue: 19, gold: 7, gray: 0, green: 9, purple: 4 };
+      w.screen = 'gameover';
+      hooks.showGameOver();
+      return 'gameoverhooks';
+    },
+
+    /** Round 3c — escalation at wave 12: DANGER Lv.3, a HEAVY SLAG lined
+        up with the ship (big skull, thick flashing rings, HEAVY label,
+        red warning lane), and the furnace threat line spelling out the
+        price of a hit. */
+    escalation() {
+      shots.gameplay();
+      w.boss = null;
+      w.heat = 55;
+      w.lives = 2;
+      w.score = 15400;
+      w.wave = 12;
+      w.objective = { kind: 'red', target: 25, progress: 14, label: t('objective.red', { n: 25 }) };
+      w.banner = null;
+      w.shipX = 480;
+      stageMeteorites(w, [
+        { id: 'gray', x: 480, y: 300, rot: 0.4, heavy: true, r: 26 },
+        { id: 'gray', x: 260, y: 180, rot: 0.9 },
+        { id: 'red', x: 200, y: 140, rot: 0.4 },
+        { id: 'blue', x: 340, y: 230, rot: 1.1 },
+        { id: 'gold', x: 620, y: 120, rot: 0.2 },
+        { id: 'green', x: 760, y: 280, rot: 0.5 },
+      ]);
+      stagePowerups(w, [{ id: 'shield', x: 660, y: 90 }]);
+      return 'escalation';
+    },
+
+    /** Round 3e — meltdown countdown at wave 8: heat 97%, the clock
+        ticking down from ~3s, red edges pulsing, heat bar naming the
+        deadline. The way out (vent ready, a blue falling) is in frame. */
+    countdown() {
+      shots.gameplay();
+      w.boss = null;
+      w.wave = 8;
+      w.heat = 97;
+      w.lives = 2;
+      w.score = 11200;
+      w.meltdownT = 3.4;
+      w.inRedline = true;
+      w.redlinePeak = 97;
+      w.banner = null;
+      w.objective = { kind: 'red', target: 20, progress: 8, label: t('objective.red', { n: 20 }) };
+      w.ventCooldown = 0;
+      w.shipX = 480;
+      stageMeteorites(w, [
+        { id: 'blue', x: 560, y: 180, rot: 1.1 },
+        { id: 'red', x: 200, y: 150, rot: 0.4 },
+        { id: 'red', x: 340, y: 260, rot: 0.7 },
+        { id: 'gray', x: 700, y: 220, rot: 0.9 },
+        { id: 'gold', x: 800, y: 130, rot: 0.2 },
+      ]);
+      stagePowerups(w, []);
+      return 'countdown';
+    },
+
+    /** Round 3e — meteor shower at wave 7: a dense mixed rain, the
+        SHOWER chip counting down, blues in the mix so cooling stays
+        possible while the sky is full. */
+    shower() {
+      shots.gameplay();
+      w.boss = null;
+      w.wave = 7;
+      w.heat = 45;
+      w.lives = 3;
+      w.score = 9800;
+      w.crisis = { kind: 'shower', t: 4.5 };
+      w.banner = null;
+      w.objective = { kind: 'red', target: 20, progress: 11, label: t('objective.red', { n: 20 }) };
+      w.shipX = 480;
+      stageMeteorites(w, [
+        { id: 'red', x: 120, y: 90, rot: 0.4 },
+        { id: 'blue', x: 220, y: 180, rot: 1.1 },
+        { id: 'red', x: 300, y: 60, rot: 0.7 },
+        { id: 'gold', x: 400, y: 140, rot: 0.2 },
+        { id: 'blue', x: 480, y: 230, rot: 0.5 },
+        { id: 'red', x: 580, y: 80, rot: 0.9 },
+        { id: 'gray', x: 660, y: 170, rot: 0.3 },
+        { id: 'green', x: 740, y: 110, rot: 0.6 },
+        { id: 'red', x: 830, y: 200, rot: 0.8 },
+        { id: 'blue', x: 900, y: 70, rot: 0.4 },
+      ]);
+      stagePowerups(w, []);
+      return 'shower';
+    },
+
+    /** Round 3e — furnace surge at wave 7: heat 78% and climbing on its
+        own, the heat bar framed in pulsing orange, the SURGE chip
+        counting down, the vent ready — the counter is in hand. */
+    surge() {
+      shots.gameplay();
+      w.boss = null;
+      w.wave = 7;
+      w.heat = 78;
+      w.lives = 3;
+      w.score = 10100;
+      w.crisis = { kind: 'surge', t: 5.0 };
+      w.banner = null;
+      w.objective = { kind: 'red', target: 20, progress: 9, label: t('objective.red', { n: 20 }) };
+      w.ventCooldown = 0;
+      w.shipX = 480;
+      stageMeteorites(w, [
+        { id: 'blue', x: 560, y: 180, rot: 1.1 },
+        { id: 'red', x: 200, y: 150, rot: 0.4 },
+        { id: 'gray', x: 700, y: 220, rot: 0.9 },
+        { id: 'gold', x: 800, y: 130, rot: 0.2 },
+        { id: 'green', x: 340, y: 260, rot: 0.5 },
+      ]);
+      stagePowerups(w, []);
+      return 'surge';
+    },
+
+    /** Round 3e — splitter at wave 6: a big cracked red boulder (✹, white
+        dashed ring) falling with its two small fragments already drifting
+        apart beneath it. */
+    splitter() {
+      shots.gameplay();
+      w.boss = null;
+      w.wave = 6;
+      w.heat = 52;
+      w.lives = 3;
+      w.score = 7600;
+      w.banner = null;
+      w.objective = { kind: 'red', target: 18, progress: 7, label: t('objective.red', { n: 18 }) };
+      w.shipX = 480;
+      stageMeteorites(w, [
+        { id: 'red', x: 480, y: 180, rot: 0.4, split: true, r: 24 },
+        { id: 'red', x: 442, y: 300, rot: 0.2, fragment: true, r: 11, vx: -38 },
+        { id: 'red', x: 518, y: 320, rot: 0.8, fragment: true, r: 11, vx: 38 },
+        { id: 'blue', x: 250, y: 200, rot: 1.1 },
+        { id: 'gray', x: 700, y: 240, rot: 0.9 },
+        { id: 'gold', x: 820, y: 140, rot: 0.2 },
+      ]);
+      stagePowerups(w, []);
+      return 'splitter';
+    },
+
+    /** Round 3e — boss barrage on the Serpent wave: two flashing
+        telegraph markers on the ship's line (dashed lanes from above)
+        and a bolt already falling — the warning before the hit. */
+    barrage() {
+      shots.serpent();
+      w.telegraphs = [
+        { x: 480, t: 1.5 },
+        { x: 620, t: 1.5 },
+      ];
+      w.bolts = [{ x: 300, y: 200, vy: 380, r: 10 }];
+      return 'barrage';
+    },
+
     /** Names of every staged scene, for screenshot scripts. */
     list() {
-      return ['title', 'gameplay', 'serpent', 'flare', 'bestiary', 'gameover', 'draft', 'forge'];
+      return ['title', 'gameplay', 'serpent', 'flare', 'bestiary', 'gameover', 'draft', 'forge', 'danger', 'lifelost', 'critical', 'closecall', 'gameoverhooks', 'escalation', 'countdown', 'shower', 'surge', 'splitter', 'barrage'];
     },
   };
 

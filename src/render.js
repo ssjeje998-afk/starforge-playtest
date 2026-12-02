@@ -3,10 +3,11 @@
 // meteorites, power-ups, particles, HUD and banners. Reads the world state
 // and draws it; it never mutates game state.
 
-import { CONFIG, DIFFICULTY, METEOR_TYPES, METEOR_ORDER, POWERUP_TYPES, BOONS, SYNERGIES } from './config.js';
+import { CONFIG, DIFFICULTY, METEOR_TYPES, METEOR_ORDER, POWERUP_TYPES, BOONS, SYNERGIES, SHIPS } from './config.js';
 import { mulberry32 } from './random.js';
-import { redsUntilMeltdown, wouldSynergizeFor } from './world.js';
+import { redsUntilMeltdown, wouldSynergizeFor, slagTier, slagThreatLabel } from './world.js';
 import { sprites, spriteReady } from './sprites.js';
+import { t, colorName, boonName, boonBlurb, synergyName, powerupName, powerupBlurb } from './i18n.js';
 
 // Ship tilt: the hull banks into the turn. Render-only state.
 let prevShipX = CONFIG.WIDTH / 2;
@@ -33,6 +34,20 @@ function roundRect(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
+/** Shrink the font until `text` fits `maxW` (never below `minPx`).
+    Translated text runs longer than English (German, French) — every
+    long canvas label goes through this so nothing overflows its panel.
+    Sets ctx.font as a side effect and returns the size used. */
+function fitFont(ctx, text, basePx, weight, maxW, minPx = 9) {
+  let px = basePx;
+  ctx.font = `${weight} ${px}px monospace`;
+  while (px > minPx && ctx.measureText(text).width > maxW) {
+    px -= 1;
+    ctx.font = `${weight} ${px}px monospace`;
+  }
+  return px;
+}
+
 function drawBackground(ctx, w) {
   const g = ctx.createLinearGradient(0, 0, 0, CONFIG.HEIGHT);
   g.addColorStop(0, '#070512');
@@ -53,7 +68,7 @@ function drawBackground(ctx, w) {
 }
 
 // The landmark: a huge glowing furnace spanning the bottom of the screen.
-function drawFurnace(ctx, w) {
+function drawFurnace(ctx, w, ui) {
   const top = CONFIG.HEIGHT - CONFIG.FURNACE_HEIGHT;
   const flareGlow = w.flare === 'active' ? 0.35 + 0.2 * Math.sin(w.time * 9) : 0;
   // The glow grows with the core heat: a hot core lights the whole screen.
@@ -129,6 +144,29 @@ function drawFurnace(ctx, w) {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText('★ STARFORGE FURNACE ★', mx, CONFIG.HEIGHT - 19);
+
+  // Round 3 — the next goal and the scrap at stake, printed on the
+  // furnace base where they are always visible but never in the way.
+  if (ui && ui.goalText) {
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#ffd23c';
+    fitFont(ctx, `🎯 ${ui.goalText}`, 11, 'bold', 480);
+    ctx.fillText(`🎯 ${ui.goalText}`, 64, CONFIG.HEIGHT - 46);
+    if (ui.scrapBanked !== undefined) {
+      ctx.fillStyle = '#e8eef5';
+      ctx.font = '11px monospace';
+      ctx.fillText(t('hud.furnaceScrap', { n: ui.scrapBanked, m: ui.scrapSecured }), 64, CONFIG.HEIGHT - 30);
+    }
+  }
+  // Round 3c — the slag punishment at this wave, on the right of the
+  // furnace base: the full price of a hit, in plain numbers.
+  if (w.screen === 'playing') {
+    const tier = slagTier(w.wave);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = tier === 3 ? '#ff2e2e' : tier === 2 ? '#ff8a3c' : '#9aa3ad';
+    ctx.font = 'bold 11px monospace';
+    ctx.fillText(`☠ ${slagThreatLabel(w.wave)}`, CONFIG.WIDTH - 64, CONFIG.HEIGHT - 46);
+  }
 }
 
 // Embers rising off the furnace mouth. Positions come from (index, time)
@@ -151,6 +189,8 @@ function drawEmbers(ctx, w) {
 function drawShip(ctx, w) {
   const x = w.shipX;
   const y = CONFIG.SHIP_Y;
+  // The selected ship skin tints the glow and the engine flame.
+  const shipDef = SHIPS[w.ship] || SHIPS.ember;
   // The hull banks into the turn.
   const tilt = Math.max(-0.16, Math.min(0.16, (w.shipX - prevShipX) * 0.012));
   prevShipX = w.shipX;
@@ -171,7 +211,7 @@ function drawShip(ctx, w) {
     const flameH = 16 + 8 * Math.sin(w.time * 22);
     const fg = ctx.createLinearGradient(0, y + 14, 0, y + 14 + flameH + 12);
     fg.addColorStop(0, '#fff3b0');
-    fg.addColorStop(0.5, '#ff8a3c');
+    fg.addColorStop(0.5, shipDef.flame);
     fg.addColorStop(1, 'rgba(255, 60, 20, 0)');
     ctx.fillStyle = fg;
     ctx.beginPath();
@@ -184,18 +224,18 @@ function drawShip(ctx, w) {
 
   // Hull: the pixel-art ship sprite, or the procedural hull as fallback.
   if (spriteReady(sprites.ship)) {
-    ctx.shadowColor = '#ff5a1e';
+    ctx.shadowColor = shipDef.color;
     ctx.shadowBlur = 18;
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(sprites.ship, x - 32, y - 20, 64, 40);
     ctx.shadowBlur = 0;
   } else {
-    ctx.shadowColor = '#ff5a1e';
+    ctx.shadowColor = shipDef.color;
     ctx.shadowBlur = 18;
     const hull = ctx.createLinearGradient(0, y - 16, 0, y + 14);
-    hull.addColorStop(0, '#ffd23c');
-    hull.addColorStop(0.5, '#ff7a2e');
-    hull.addColorStop(1, '#c22e00');
+    hull.addColorStop(0, shipDef.flame);
+    hull.addColorStop(0.5, shipDef.color);
+    hull.addColorStop(1, '#5a1400');
     ctx.fillStyle = hull;
     ctx.beginPath();
     ctx.moveTo(x, y - 18);
@@ -228,8 +268,9 @@ function drawShip(ctx, w) {
   ctx.restore();
 }
 
-function drawMeteorite(ctx, m) {
+function drawMeteorite(ctx, m, w) {
   const type = METEOR_TYPES[m.id];
+  const time = w ? w.time : 0;
   ctx.save();
   ctx.translate(m.x, m.y);
   ctx.shadowColor = type.glow;
@@ -254,11 +295,7 @@ function drawMeteorite(ctx, m) {
     ctx.rotate(m.id === 'red' || m.id === 'gold' || m.id === 'gray' ? m.rot : m.rot * 0.4);
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(img, -size / 2, -size / 2, size, size);
-    ctx.restore();
-    return;
-  }
-
-  if (m.id === 'blue' || m.id === 'green') {
+  } else if (m.id === 'blue' || m.id === 'green') {
     // Crystal: a diamond.
     ctx.rotate(m.rot * 0.4);
     ctx.fillStyle = type.color;
@@ -336,6 +373,213 @@ function drawMeteorite(ctx, m) {
     }
   }
   ctx.restore();
+
+  // Round 3 — every meteorite carries a readable glyph, drawn unrotated on
+  // top of the sprite or the shape, so colour is never the only channel.
+  // Slag is unmistakably dangerous: a red skull, a flashing red ring, and
+  // a rotating dashed outer ring — constant motion that reads as "live
+  // danger", never as a collectible. Heavy slag (wave 10+) is bigger, its
+  // rings are thicker and faster, and it wears a HEAVY label.
+  ctx.save();
+  ctx.translate(m.x, m.y);
+  if (m.id === 'gray') {
+    const pulse = 0.55 + 0.45 * Math.sin(time * (m.heavy ? 12 : 8));
+    const ringR = m.heavy ? m.r + 12 : m.r + 9;
+    ctx.strokeStyle = `rgba(255, 46, 46, ${pulse})`;
+    ctx.lineWidth = m.heavy ? 5 : 3;
+    ctx.beginPath();
+    ctx.arc(0, 0, ringR, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = `rgba(255, 46, 46, ${pulse * 0.6})`;
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 8]);
+    ctx.lineDashOffset = -time * 30;
+    ctx.beginPath();
+    ctx.arc(0, 0, ringR + 7, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  // Round 3e — a splitter is a big cracked boulder: a white dashed ring
+  // and a ✹ glyph, so it never reads as an ordinary red.
+  if (m.split) {
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([4, 6]);
+    ctx.lineDashOffset = time * 20;
+    ctx.beginPath();
+    ctx.arc(0, 0, m.r + 6, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  ctx.font = `bold ${Math.round(m.r + (m.heavy ? 6 : 2))}px monospace`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.shadowColor = 'rgba(0,0,0,0.65)';
+  ctx.shadowBlur = 4;
+  ctx.fillStyle = m.id === 'gray' ? '#ff2e2e' : '#ffffff';
+  ctx.fillText(m.split ? '✹' : type.glyph, 0, 1);
+  if (m.heavy) {
+    ctx.font = 'bold 10px monospace';
+    ctx.fillStyle = '#ff2e2e';
+    ctx.fillText(t('meteor.heavy'), 0, m.r + 24);
+  }
+  ctx.restore();
+}
+
+// Round 3 — slag warnings: a gray slag lined up with the ship and still
+// falling toward it gets a flashing red dashed lane down to the ship and a
+// "⚠ SLAG!" marker, so the player sees the hit coming instead of being
+// surprised by it. Returns whether any slag is threatening the ship.
+function drawSlagWarnings(ctx, w) {
+  const shipY = CONFIG.SHIP_Y;
+  let threatened = false;
+  for (const m of w.meteorites) {
+    if (m.id !== 'gray') continue;
+    const dx = m.x - w.shipX;
+    if (Math.abs(dx) < 140 && m.y < shipY - 10 && m.y > 90) {
+      threatened = true;
+      const pulse = 0.35 + 0.3 * Math.sin(w.time * 9);
+      ctx.save();
+      ctx.strokeStyle = `rgba(255, 46, 46, ${pulse})`;
+      ctx.lineWidth = 3;
+      ctx.setLineDash([10, 10]);
+      ctx.lineDashOffset = -w.time * 60;
+      ctx.beginPath();
+      ctx.moveTo(m.x, m.y + m.r + 18);
+      ctx.lineTo(m.x, shipY - 30);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.font = 'bold 15px monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = `rgba(255, 46, 46, ${0.6 + 0.4 * Math.sin(w.time * 9)})`;
+      ctx.fillText(t('hud.slagWarn'), m.x, shipY - 46);
+      ctx.restore();
+    }
+  }
+  return threatened;
+}
+
+// Round 3e — boss barrage telegraphs: a flashing red marker on the
+// ship's line and a dashed lane from the boss, showing exactly where a
+// bolt will land — the warning IS the fairness.
+function drawTelegraph(ctx, tg, w) {
+  const pulse = 0.5 + 0.5 * Math.sin(w.time * 14);
+  ctx.save();
+  ctx.strokeStyle = `rgba(255, 60, 20, ${0.35 + 0.35 * pulse})`;
+  ctx.lineWidth = 2;
+  ctx.setLineDash([8, 8]);
+  ctx.lineDashOffset = -w.time * 80;
+  ctx.beginPath();
+  ctx.moveTo(tg.x, 150);
+  ctx.lineTo(tg.x, CONFIG.SHIP_Y - 34);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.font = 'bold 20px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = `rgba(255, 46, 46, ${0.6 + 0.4 * pulse})`;
+  ctx.fillText('▼', tg.x, CONFIG.SHIP_Y - 48);
+  ctx.beginPath();
+  ctx.strokeStyle = `rgba(255, 46, 46, ${0.5 + 0.5 * pulse})`;
+  ctx.lineWidth = 3;
+  ctx.arc(tg.x, CONFIG.SHIP_Y, 26 + 6 * pulse, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+}
+
+// Round 3e — a boss bolt: an orange fireball with a ✦ core.
+function drawBolt(ctx, b, w) {
+  ctx.save();
+  ctx.translate(b.x, b.y);
+  ctx.shadowColor = '#ff5a1e';
+  ctx.shadowBlur = 16;
+  ctx.fillStyle = '#ff7a2e';
+  ctx.beginPath();
+  ctx.arc(0, 0, b.r + 3, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = '#ffd23c';
+  ctx.beginPath();
+  ctx.arc(0, 0, b.r - 2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.font = 'bold 13px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText('✦', 0, 1);
+  ctx.restore();
+}
+
+// Round 3e — the meltdown countdown: a big ticking number with a
+// draining bar, dead centre above the banner. The deadline is the
+// tension — the player watches it while they vent or hunt for blue.
+function drawCountdown(ctx, w) {
+  if (w.meltdownT === null || w.meltdownT === undefined) return;
+  const secs = Math.max(0, Math.ceil(w.meltdownT));
+  const pulse = 0.6 + 0.4 * Math.sin(w.time * 10);
+  const frac = Math.max(0, Math.min(1, w.meltdownT / CONFIG.MELTDOWN_COUNTDOWN));
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.shadowColor = '#ff0000';
+  ctx.shadowBlur = 26;
+  fitFont(ctx, t('hud.countdownTitle', { s: secs }), 40, 'bold', CONFIG.WIDTH - 60);
+  ctx.fillStyle = `rgba(255, 46, 46, ${pulse})`;
+  ctx.fillText(t('hud.countdownTitle', { s: secs }), CONFIG.WIDTH / 2, 178);
+  ctx.shadowBlur = 0;
+  const bw = 300;
+  const bx = (CONFIG.WIDTH - bw) / 2;
+  ctx.fillStyle = 'rgba(0,0,0,0.6)';
+  roundRect(ctx, bx - 2, 200 - 2, bw + 4, 12, 6);
+  ctx.fill();
+  ctx.fillStyle = secs <= 2 ? '#ff2e2e' : '#ff8a3c';
+  if (frac > 0) {
+    roundRect(ctx, bx, 200, bw * frac, 8, 4);
+    ctx.fill();
+  }
+  ctx.font = 'bold 12px monospace';
+  ctx.fillStyle = '#ffffff';
+  fitFont(ctx, t('hud.countdownSub'), 12, 'bold', CONFIG.WIDTH - 60);
+  ctx.fillText(t('hud.countdownSub'), CONFIG.WIDTH / 2, 224);
+  ctx.restore();
+}
+
+// Round 3 — a coloured glow creeping in from the screen edges (radial
+// vignette, transparent in the middle). `rgb` is "r,g,b", `alpha` the edge
+// strength.
+function drawVignette(ctx, rgb, alpha) {
+  const g = ctx.createRadialGradient(
+    CONFIG.WIDTH / 2, CONFIG.HEIGHT / 2, 180,
+    CONFIG.WIDTH / 2, CONFIG.HEIGHT / 2, 560);
+  g.addColorStop(0, `rgba(${rgb},0)`);
+  g.addColorStop(1, `rgba(${rgb},${Math.max(0, Math.min(0.6, alpha))})`);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, CONFIG.WIDTH, CONFIG.HEIGHT);
+}
+
+// Round 3 — the pulsing danger label under the HUD: DANGER while the core
+// runs hot, CRITICAL on the last life / near meltdown.
+function drawDangerLabel(ctx, w, text, color) {
+  const pulse = 0.6 + 0.4 * Math.sin(w.time * 8);
+  ctx.save();
+  ctx.font = 'bold 15px monospace';
+  const tw = ctx.measureText(text).width + 28;
+  const x = (CONFIG.WIDTH - tw) / 2;
+  const y = 196;
+  ctx.fillStyle = 'rgba(5, 6, 16, 0.78)';
+  roundRect(ctx, x, y, tw, 26, 8);
+  ctx.fill();
+  ctx.globalAlpha = pulse;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2;
+  roundRect(ctx, x, y, tw, 26, 8);
+  ctx.stroke();
+  ctx.fillStyle = color;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, CONFIG.WIDTH / 2, y + 13);
+  ctx.restore();
 }
 
 // The Forge Warden: a giant spiky slag beast with a glowing purple core.
@@ -409,7 +653,7 @@ function drawSerpent(ctx, w) {
   ctx.textBaseline = 'middle';
   ctx.font = 'bold 10px monospace';
   ctx.fillStyle = '#ffd23c';
-  ctx.fillText('CINDER SERPENT', b.x, by - 10);
+  ctx.fillText(t('boss.serpent'), b.x, by - 10);
 }
 
 function drawBoss(ctx, w) {
@@ -472,7 +716,7 @@ function drawBoss(ctx, w) {
   ctx.textBaseline = 'middle';
   ctx.font = 'bold 10px monospace';
   ctx.fillStyle = '#d68dff';
-  ctx.fillText('FORGE WARDEN', x, by - 10);
+  ctx.fillText(t('boss.warden'), x, by - 10);
 }
 
 function drawPowerup(ctx, p) {
@@ -486,23 +730,35 @@ function drawPowerup(ctx, p) {
   if (spriteReady(sprites[p.id])) {
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(sprites[p.id], -18, -18, 36, 36);
-    ctx.restore();
-    return;
+  } else {
+    ctx.fillStyle = 'rgba(8, 10, 24, 0.9)';
+    ctx.strokeStyle = def.color;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, 17, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = def.color;
+    ctx.font = 'bold 15px monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const glyph = { shield: 'S', magnet: 'M', slow: '◷', double: '×2', life: '♥' }[p.id] || '?';
+    ctx.fillText(glyph, 0, 1);
   }
-  ctx.fillStyle = 'rgba(8, 10, 24, 0.9)';
-  ctx.strokeStyle = def.color;
-  ctx.lineWidth = 2.5;
-  ctx.beginPath();
-  ctx.arc(0, 0, 17, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
   ctx.shadowBlur = 0;
-  ctx.fillStyle = def.color;
-  ctx.font = 'bold 15px monospace';
+  // Round 3 — the badge's name and effect, printed under it, so what a
+  // power-up does is obvious at a glance instead of a mystery glyph.
+  // Translated via the i18n dictionary (not the English config strings),
+  // shrunk to fit so long German/French blurbs stay under the badge.
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const glyph = { shield: 'S', magnet: 'M', slow: '◷', double: '×2', life: '♥' }[p.id] || '?';
-  ctx.fillText(glyph, 0, 1);
+  ctx.fillStyle = def.color;
+  fitFont(ctx, powerupName(p.id), 10, 'bold', 120);
+  ctx.fillText(powerupName(p.id), 0, 28);
+  ctx.fillStyle = '#e8eef5';
+  fitFont(ctx, powerupBlurb(p.id), 9, '', 200);
+  ctx.fillText(powerupBlurb(p.id), 0, 41);
   ctx.restore();
 }
 
@@ -552,7 +808,8 @@ function drawHUD(ctx, w, ui) {
   ctx.fillStyle = 'rgba(255, 122, 46, 0.35)';
   ctx.fillRect(0, 88, CONFIG.WIDTH, 2);
 
-  // Lives, top-left.
+  // Lives, top-left — with a breaking-heart animation when one was just
+  // lost, so the decrement itself is an event the eye cannot miss.
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   ctx.font = 'bold 22px monospace';
@@ -560,9 +817,37 @@ function drawHUD(ctx, w, ui) {
   let hearts = '';
   for (let i = 0; i < w.lives; i++) hearts += '♥';
   ctx.fillText(hearts || '—', 16, 24);
+  if (w.lifeLostT > 0 && w.livesBeforeHit !== null && w.livesBeforeHit > w.lives) {
+    const a = Math.max(0, w.lifeLostT / CONFIG.LIFE_LOST_FLASH);
+    const lostX = 16 + ctx.measureText(hearts).width + 8;
+    ctx.save();
+    ctx.globalAlpha = a;
+    ctx.fillStyle = '#ff2e2e';
+    ctx.font = 'bold 22px monospace';
+    ctx.fillText('💔', lostX, 24);
+    ctx.font = 'bold 13px monospace';
+    ctx.fillText(t('life.lostOne', { n: 1 }), lostX + 30, 24);
+    ctx.restore();
+  }
   ctx.font = 'bold 11px monospace';
   ctx.fillStyle = '#9aa3ad';
-  ctx.fillText('LIVES', 16, 46);
+  ctx.fillText(t('hud.lives'), 16, 46);
+  // Last life: a pulsing warning under the hearts.
+  if (w.lives === 1 && w.screen === 'playing') {
+    const pulse = 0.6 + 0.4 * Math.sin(w.time * 8);
+    ctx.fillStyle = `rgba(255, 46, 46, ${pulse})`;
+    ctx.font = 'bold 12px monospace';
+    ctx.fillText(t('hud.lastLife'), 16, 62);
+  }
+  // Round 3c — the slag punishment tier, always visible: the stakes rise
+  // with the wave, and the player can see exactly what a hit costs.
+  const tier = slagTier(w.wave);
+  const tierPulse = tier === 3 ? 0.6 + 0.4 * Math.sin(w.time * 8) : 1;
+  ctx.fillStyle = tier === 3
+    ? `rgba(255, 46, 46, ${tierPulse})`
+    : tier === 2 ? '#ff8a3c' : '#9aa3ad';
+  ctx.font = 'bold 11px monospace';
+  ctx.fillText(t('hud.danger', { n: tier }), 16, 80);
 
   // Score, centred at top.
   ctx.textAlign = 'center';
@@ -572,13 +857,12 @@ function drawHUD(ctx, w, ui) {
   ctx.font = 'bold 12px monospace';
   ctx.fillStyle = w.multiplier > 1 ? '#ffd23c' : '#9aa3ad';
   let comboTxt = w.multiplier > 1
-    ? `COMBO ×${w.multiplier}  (${w.streak} streak)`
-    : 'COMBO ×1 — catch 4 in a row to raise it';
+    ? t('hud.combo', { m: w.multiplier, s: w.streak })
+    : t('hud.combo1');
   // Furnace chain: same colour in a row pays a bonus — shown next to the combo.
   if (w.chainLen >= 2 && w.chainColor) {
     const chainPct = w.chainLen >= 8 ? 100 : w.chainLen >= 5 ? 50 : w.chainLen >= 3 ? 25 : 0;
-    const chainName = { red: 'RED', blue: 'BLUE', gold: 'GOLD', green: 'EMERALD', purple: 'VOLATILE' }[w.chainColor] || w.chainColor.toUpperCase();
-    comboTxt += `  ·  🔥 CHAIN ×${w.chainLen} ${chainName}${chainPct ? ` +${chainPct}%` : ''}`;
+    comboTxt += `  ·  ${t('hud.chain', { n: w.chainLen, color: colorName(w.chainColor), pct: chainPct ? ` +${chainPct}%` : '' })}`;
   }
   ctx.fillText(comboTxt, CONFIG.WIDTH / 2, 44);
 
@@ -586,10 +870,10 @@ function drawHUD(ctx, w, ui) {
   ctx.textAlign = 'right';
   ctx.font = 'bold 20px monospace';
   ctx.fillStyle = '#ffb03c';
-  ctx.fillText(`WAVE ${w.wave}`, CONFIG.WIDTH - 16, 22);
-  ctx.font = 'bold 11px monospace';
+  ctx.fillText(t('hud.wave', { n: w.wave }), CONFIG.WIDTH - 16, 22);
   ctx.fillStyle = '#e8eef5';
   const o = w.objective;
+  fitFont(ctx, `${o.label}  ${o.progress}/${o.target}`, 11, 'bold', 420);
   ctx.fillText(`${o.label}  ${o.progress}/${o.target}`, CONFIG.WIDTH - 16, 44);
 
   // Heat bar — the survival number, prominent and centred.
@@ -622,8 +906,12 @@ function drawHUD(ctx, w, ui) {
   ctx.stroke();
 
   ctx.textAlign = 'center';
-  ctx.font = 'bold 13px monospace';
-  const heatTxt = `HEAT ${Math.round(heat)}% — ${reds} more red${reds === 1 ? '' : 's'} until meltdown`;
+  // Round 3e — while the countdown runs, the heat bar says the deadline,
+  // not the red count: the player is racing the clock, not the next red.
+  const heatTxt = (w.meltdownT !== null && w.meltdownT !== undefined)
+    ? t('hud.countdown', { s: Math.max(0, Math.ceil(w.meltdownT)) })
+    : (reds === 1 ? t('hud.heatOne', { n: Math.round(heat) }) : t('hud.heatMany', { n: Math.round(heat), r: reds }));
+  fitFont(ctx, heatTxt, 13, 'bold', barW - 10);
   const textY = barY + barH / 2;
   // Light text over the unfilled (dark) part of the bar…
   ctx.fillStyle = '#ffffff';
@@ -639,25 +927,41 @@ function drawHUD(ctx, w, ui) {
     ctx.fillText(heatTxt, barX + barW / 2, textY);
     ctx.restore();
   }
+  // Round 3e — a furnace surge pulses an orange frame around the heat bar.
+  if (w.crisis && w.crisis.kind === 'surge') {
+    const pulse = 0.5 + 0.5 * Math.sin(w.time * 8);
+    ctx.strokeStyle = `rgba(255, 90, 20, ${0.4 + 0.5 * pulse})`;
+    ctx.lineWidth = 3;
+    roundRect(ctx, barX - 3, barY - 3, barW + 6, barH + 6, 6);
+    ctx.stroke();
+  }
 
   // Active effect chips + vent status, under the heat bar.
   ctx.font = 'bold 11px monospace';
   const chips = [];
   const diffDef = DIFFICULTY[w.difficulty] || DIFFICULTY.normal;
-  chips.push([`🎚 ${diffDef.name}`, diffDef.color]);
-  if (w.shield) chips.push(['🛡 SHIELD', '#7de3ff']);
-  if (w.magnetT > 0) chips.push([`MAGNET ${Math.ceil(w.magnetT)}s`, '#ff5fa2']);
-  if (w.slowT > 0) chips.push([`SLOW ${Math.ceil(w.slowT)}s`, '#8dffb0']);
-  if (w.doubleT > 0) chips.push([`2× SCORE ${Math.ceil(w.doubleT)}s`, '#ffd23c']);
-  if (w.feverT > 0) chips.push([`🔥 FURNACE FEVER ${Math.ceil(w.feverT)}s — 2× POINTS!`, '#ffd23c']);
-  for (const sid of Object.keys(w.synergies || {})) {
-    if (w.synergies[sid] && SYNERGIES[sid]) chips.push([`⚡ ${SYNERGIES[sid].name}`, '#d68dff']);
+  chips.push([`🎚 ${t('diff.' + w.difficulty)}`, diffDef.color]);
+  // Round 3e — a live crisis gets the first chip: name + seconds left.
+  if (w.crisis) {
+    const left = Math.max(0, Math.ceil(w.crisis.t));
+    chips.push(w.crisis.kind === 'shower'
+      ? [t('hud.shower', { n: left }), '#ff8a3c']
+      : [t('hud.surge', { n: left }), '#ff5a1e']);
   }
-  if (w.flare === 'active') chips.push(['☀ SOLAR FLARE — reds +12 heat!', '#ff5a1e']);
-  else if (w.flare === 'warning') chips.push(['⚠ FLARE INCOMING…', '#ff5a1e']);
+  if (w.flawlessStreak >= 2) chips.push([t('hud.flawless', { n: w.flawlessStreak }), '#ff8a3c']);
+  if (w.shield) chips.push([t('hud.shield'), '#7de3ff']);
+  if (w.magnetT > 0) chips.push([t('hud.magnet', { n: Math.ceil(w.magnetT) }), '#ff5fa2']);
+  if (w.slowT > 0) chips.push([t('hud.slow', { n: Math.ceil(w.slowT) }), '#8dffb0']);
+  if (w.doubleT > 0) chips.push([t('hud.double', { n: Math.ceil(w.doubleT) }), '#ffd23c']);
+  if (w.feverT > 0) chips.push([t('hud.fever', { n: Math.ceil(w.feverT) }), '#ffd23c']);
+  for (const sid of Object.keys(w.synergies || {})) {
+    if (w.synergies[sid] && SYNERGIES[sid]) chips.push([`⚡ ${synergyName(sid)}`, '#d68dff']);
+  }
+  if (w.flare === 'active') chips.push([t('hud.flare'), '#ff5a1e']);
+  else if (w.flare === 'warning') chips.push([t('hud.flareWarn'), '#ff5a1e']);
   const ventTxt = w.ventCooldown > 0
-    ? `VENT ${Math.ceil(w.ventCooldown)}s`
-    : 'VENT READY [SPACE]';
+    ? t('hud.vent', { n: Math.ceil(w.ventCooldown) })
+    : t('hud.ventReady');
   chips.push([ventTxt, w.ventCooldown > 0 ? '#9aa3ad' : '#7de3ff']);
   let chipX = 16;
   ctx.textAlign = 'left';
@@ -686,7 +990,7 @@ function drawHUD(ctx, w, ui) {
   ctx.textAlign = 'center';
   ctx.font = 'bold 11px monospace';
   ctx.fillStyle = musicOn ? '#7de3ff' : '#9aa3ad';
-  ctx.fillText(musicOn ? '♪ MUSIC ON' : '♪ MUSIC OFF', mb.x + mb.w / 2, mb.y + mb.h / 2 + 0.5);
+  ctx.fillText(musicOn ? t('hud.musicOn') : t('hud.musicOff'), mb.x + mb.w / 2, mb.y + mb.h / 2 + 0.5);
 
   // Boss bar — whichever boss is up, with its name and weakness in one line.
   if (w.boss) {
@@ -705,11 +1009,13 @@ function drawHUD(ctx, w, ui) {
       ctx.fill();
     }
     ctx.textAlign = 'center';
-    ctx.font = 'bold 11px monospace';
     ctx.fillStyle = '#ffffff';
-    const bossLabel = isSerpent
-      ? `CINDER SERPENT  ${w.boss.hp}/${w.boss.maxHp} — catch GOLD to break it`
-      : `FORGE WARDEN  ${w.boss.hp}/${w.boss.maxHp} — catch PURPLE cores to break it`;
+    const bossLabel = t('hud.bossBar', {
+      boss: isSerpent ? t('boss.serpent') : t('boss.warden'),
+      hp: w.boss.hp, max: w.boss.maxHp,
+      weak: isSerpent ? t('boss.weakGold') : t('boss.weakPurple'),
+    });
+    fitFont(ctx, bossLabel, 11, 'bold', 440);
     ctx.fillText(bossLabel, bx + bw / 2, by + bh / 2);
   }
 }
@@ -717,6 +1023,15 @@ function drawHUD(ctx, w, ui) {
 function drawBanner(ctx, w) {
   if (!w.banner) return;
   const b = w.banner;
+  // Banner kinds: life = big red, danger = orange-red alarm,
+  // close = gold for a survived close call, default = white/gold.
+  const style = b.kind === 'life'
+    ? { size: 54, color: '#ff4d4d', shadow: '#ff0000', sub: '#ffffff', outline: true }
+    : b.kind === 'danger'
+      ? { size: 44, color: '#ff8a3c', shadow: '#ff2e2e', sub: '#ffffff', outline: false }
+      : b.kind === 'close'
+        ? { size: 44, color: '#ffd23c', shadow: '#ff7a2e', sub: '#ffffff', outline: false }
+        : { size: 44, color: '#ffffff', shadow: '#ff7a2e', sub: '#ffd23c', outline: false };
   const pop = b.t < 0.18 ? 0.7 + (b.t / 0.18) * 0.3 : 1;
   const alpha = b.t > b.life - 0.4 ? Math.max(0, (b.life - b.t) / 0.4) : 1;
   ctx.save();
@@ -725,15 +1040,21 @@ function drawBanner(ctx, w) {
   ctx.scale(pop, pop);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.shadowColor = '#ff7a2e';
-  ctx.shadowBlur = 26;
-  ctx.font = 'bold 44px monospace';
-  ctx.fillStyle = '#ffffff';
+  ctx.shadowColor = style.shadow;
+  ctx.shadowBlur = b.kind === 'life' ? 34 : 26;
+  fitFont(ctx, b.text, style.size, 'bold', CONFIG.WIDTH - 40);
+  ctx.fillStyle = style.color;
+  // White outline so the big red text reads on any background.
+  if (style.outline) {
+    ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+    ctx.lineWidth = 2;
+    ctx.strokeText(b.text, 0, 0);
+  }
   ctx.fillText(b.text, 0, 0);
   ctx.shadowBlur = 0;
-  ctx.font = 'bold 16px monospace';
-  ctx.fillStyle = '#ffd23c';
-  ctx.fillText(b.sub, 0, 36);
+  fitFont(ctx, b.sub, 16, 'bold', CONFIG.WIDTH - 80);
+  ctx.fillStyle = style.sub;
+  ctx.fillText(b.sub, 0, 40);
   ctx.restore();
 }
 
@@ -754,7 +1075,7 @@ export function draftCardRects() {
   }));
 }
 
-function wrapText(ctx, text, cx, y, maxW, lineH) {
+function wrapLines(ctx, text, maxW) {
   const words = text.split(' ');
   const lines = [];
   let line = '';
@@ -768,7 +1089,7 @@ function wrapText(ctx, text, cx, y, maxW, lineH) {
     }
   }
   if (line) lines.push(line);
-  lines.forEach((l, i) => ctx.fillText(l, cx, y + i * lineH));
+  return lines;
 }
 
 function drawDraft(ctx, w) {
@@ -779,13 +1100,13 @@ function drawDraft(ctx, w) {
   ctx.textBaseline = 'middle';
   ctx.shadowColor = '#ff7a2e';
   ctx.shadowBlur = 18;
-  ctx.font = 'bold 30px monospace';
+  fitFont(ctx, t('draft.title'), 30, 'bold', CONFIG.WIDTH - 40);
   ctx.fillStyle = '#ffd23c';
-  ctx.fillText('⚒ FORGE BOON — CHOOSE ONE', CONFIG.WIDTH / 2, 168);
+  ctx.fillText(t('draft.title'), CONFIG.WIDTH / 2, 168);
   ctx.shadowBlur = 0;
-  ctx.font = 'bold 14px monospace';
   ctx.fillStyle = '#e8eef5';
-  ctx.fillText('The wave is clear. Pick a boon — press 1, 2 or 3, or click a card.', CONFIG.WIDTH / 2, 196);
+  fitFont(ctx, t('draft.sub'), 14, 'bold', CONFIG.WIDTH - 40);
+  ctx.fillText(t('draft.sub'), CONFIG.WIDTH / 2, 196);
   const rects = draftCardRects();
   w.draft.forEach((id, i) => {
     const def = BOONS[id];
@@ -800,27 +1121,44 @@ function drawDraft(ctx, w) {
     ctx.fillStyle = def.color;
     ctx.font = 'bold 15px monospace';
     ctx.fillText(`[${i + 1}]`, r.x + r.w / 2, r.y + 26);
-    ctx.font = 'bold 17px monospace';
-    ctx.fillText(def.name, r.x + r.w / 2, r.y + 56);
-    ctx.font = '13px monospace';
-    ctx.fillStyle = '#e8eef5';
-    wrapText(ctx, def.blurb, r.x + r.w / 2, r.y + 94, r.w - 28, 19);
-    // If picking this boon completes a synergy, say so on the card.
+    fitFont(ctx, boonName(id), 17, 'bold', r.w - 28);
+    ctx.fillText(boonName(id), r.x + r.w / 2, r.y + 56);
+    // Blurb: translated text runs longer — shrink to 12px if it wraps
+    // past 3 lines, and truncate (with …) so it never collides with the
+    // synergy tag at the bottom of the card.
     const synId = wouldSynergizeFor(w.boons, w.synergies, id);
+    const maxBlurbLines = synId ? 3 : 4;
+    ctx.fillStyle = '#e8eef5';
+    ctx.font = '13px monospace';
+    let blurbLines = wrapLines(ctx, boonBlurb(id), r.w - 28);
+    let blurbSize = 13;
+    let blurbH = 19;
+    if (blurbLines.length > 3) {
+      ctx.font = '12px monospace';
+      blurbLines = wrapLines(ctx, boonBlurb(id), r.w - 28);
+      blurbSize = 12;
+      blurbH = 18;
+    }
+    if (blurbLines.length > maxBlurbLines) {
+      blurbLines = blurbLines.slice(0, maxBlurbLines);
+      blurbLines[maxBlurbLines - 1] = blurbLines[maxBlurbLines - 1].replace(/\s*\S*$/, '…');
+    }
+    ctx.font = `${blurbSize}px monospace`;
+    blurbLines.forEach((l, li) => ctx.fillText(l, r.x + r.w / 2, r.y + 94 + li * blurbH));
+    // If picking this boon completes a synergy, say so on the card.
     if (synId && SYNERGIES[synId]) {
       ctx.fillStyle = SYNERGIES[synId].color;
       ctx.font = 'bold 12px monospace';
-      ctx.fillText(`⚡ SYNERGY: ${SYNERGIES[synId].name}!`, r.x + r.w / 2, r.y + r.h - 14);
+      ctx.fillText(t('draft.synergy', { name: synergyName(synId) }), r.x + r.w / 2, r.y + r.h - 14);
     }
   });
 }
 
-const TUTORIAL_STEPS = [
-  'STEP 1/4 — Catch a RED meteorite! It scores +100 but heats the core (+8).',
-  'STEP 2/4 — Now catch a BLUE meteorite to cool the core down (−12 heat).',
-  'STEP 3/4 — Press SPACE to vent coolant (−25 heat)!',
-  'STEP 4/4 — Let a GRAY slag sail past — dodging it is a win.',
-];
+// Tutorial step text comes from the dictionary (one key per step), so a
+// language switch re-renders it immediately — never a frozen string.
+function tutorialStepText(step) {
+  return t('hud.tut' + (Math.min(step, 3) + 1));
+}
 
 function drawGuidance(ctx, w) {
   // Step-by-step tutorial (wave 1, first run): one instruction at a time.
@@ -839,10 +1177,12 @@ function drawGuidance(ctx, w) {
     ctx.textBaseline = 'middle';
     ctx.font = 'bold 14px monospace';
     ctx.fillStyle = '#ffd23c';
-    ctx.fillText(`📖 TUTORIAL  ${step + 1}/4`, CONFIG.WIDTH / 2, 143);
+    fitFont(ctx, t('hud.tutorial', { n: step + 1 }), 14, 'bold', CONFIG.WIDTH - 260);
+    ctx.fillText(t('hud.tutorial', { n: step + 1 }), CONFIG.WIDTH / 2, 143);
     ctx.font = 'bold 13px monospace';
     ctx.fillStyle = '#ffffff';
-    ctx.fillText(TUTORIAL_STEPS[step], CONFIG.WIDTH / 2, 161);
+    fitFont(ctx, tutorialStepText(step), 13, 'bold', CONFIG.WIDTH - 260);
+    ctx.fillText(tutorialStepText(step), CONFIG.WIDTH / 2, 161);
     ctx.restore();
     return;
   }
@@ -861,10 +1201,11 @@ function drawGuidance(ctx, w) {
   ctx.textBaseline = 'middle';
   ctx.font = 'bold 14px monospace';
   ctx.fillStyle = '#ffffff';
-  ctx.fillText('← → / A D move · catch RED to score · BLUE cools · dodge GRAY slag · SPACE vent', CONFIG.WIDTH / 2, 143);
-  ctx.font = 'bold 12px monospace';
+  fitFont(ctx, t('hud.guidance1'), 14, 'bold', CONFIG.WIDTH - 280);
+  ctx.fillText(t('hud.guidance1'), CONFIG.WIDTH / 2, 143);
   ctx.fillStyle = '#9aa3ad';
-  ctx.fillText('Press B for the bestiary — every meteorite has a counter.', CONFIG.WIDTH / 2, 161);
+  fitFont(ctx, t('hud.guidance2'), 12, 'bold', CONFIG.WIDTH - 280);
+  ctx.fillText(t('hud.guidance2'), CONFIG.WIDTH / 2, 161);
   ctx.restore();
 }
 
@@ -880,7 +1221,7 @@ function drawTitleDrift(ctx, w) {
       id: ids[i % ids.length],
       x, y,
       r: 17, rot: w.time * 0.4 + i, wobble: w.time + i,
-    });
+    }, w);
   }
 }
 
@@ -897,7 +1238,7 @@ export function draw(ctx, w, ui) {
   }
 
   drawBackground(ctx, w);
-  drawFurnace(ctx, w);
+  drawFurnace(ctx, w, ui);
   drawEmbers(ctx, w);
 
   if (w.screen === 'title') {
@@ -906,19 +1247,80 @@ export function draw(ctx, w, ui) {
   } else {
     drawBoss(ctx, w);
     drawSerpent(ctx, w);
-    for (const m of w.meteorites) drawMeteorite(ctx, m);
+    for (const m of w.meteorites) drawMeteorite(ctx, m, w);
+    const slagThreat = drawSlagWarnings(ctx, w);
+    // Round 3e — boss barrage: telegraphed warnings first, then the bolts.
+    for (const tg of w.telegraphs) drawTelegraph(ctx, tg, w);
+    for (const b of w.bolts) drawBolt(ctx, b, w);
     for (const p of w.powerups) drawPowerup(ctx, p);
     drawShip(ctx, w);
     drawParticles(ctx, w);
     drawFloaters(ctx, w);
     drawHUD(ctx, w, ui);
     drawGuidance(ctx, w);
-    drawBanner(ctx, w);
+
+    // Round 3 — tension overlays, drawn before the banner so the banner
+    // punches through them.
+    // A slag anywhere on screen tints the edges red; one lined up with
+    // the ship makes the glow stronger and faster.
+    const slagOnScreen = w.meteorites.some((m) => m.id === 'gray');
+    if (slagOnScreen) {
+      const a = slagThreat
+        ? 0.20 + 0.08 * Math.sin(w.time * 9)
+        : 0.09 + 0.04 * Math.sin(w.time * 6);
+      drawVignette(ctx, '255,46,46', a);
+    }
+    // Danger level: DANGER gets an orange pulse, CRITICAL a red
+    // heartbeat-synced pulse plus a pulsing label. While the meltdown
+    // countdown runs its pill sits on top of the countdown clock, so
+    // the label hides for those seconds (the vignette keeps pulsing).
+    const countdownOn = w.meltdownT !== null && w.meltdownT !== undefined;
+    if (w.danger === 1) {
+      drawVignette(ctx, '255,90,30', 0.10 + 0.05 * Math.sin(w.time * 4));
+      if (!countdownOn) drawDangerLabel(ctx, w, t('hud.dangerLabel'), '#ff8a3c');
+    } else if (w.danger === 2) {
+      const beat = 0.5 + 0.5 * Math.sin(w.time * (Math.PI * 2 / 0.85));
+      drawVignette(ctx, '255,30,10', 0.12 + 0.16 * beat);
+      if (!countdownOn) drawDangerLabel(
+        ctx, w,
+        w.lives <= 1 ? t('hud.criticalLife') : t('hud.criticalLabel'),
+        '#ff2e2e',
+      );
+    }
+    // Life lost: a white crack at the instant of the hit, then a
+    // sustained red wash while the banner plays.
+    if (w.lifeLostT > 0) {
+      if (w.lifeLostT > CONFIG.LIFE_LOST_FLASH - 0.1) {
+        const wa = ((w.lifeLostT - (CONFIG.LIFE_LOST_FLASH - 0.1)) / 0.1) * 0.22;
+        ctx.fillStyle = `rgba(255,255,255,${wa})`;
+        ctx.fillRect(0, 0, CONFIG.WIDTH, CONFIG.HEIGHT);
+      }
+      ctx.fillStyle = `rgba(255, 20, 10, ${Math.min(0.5, w.lifeLostT * 0.4)})`;
+      ctx.fillRect(0, 0, CONFIG.WIDTH, CONFIG.HEIGHT);
+    }
+    // Round 3e — the meltdown countdown pulses the edges red: the clock
+    // is the most urgent thing on screen.
+    if (w.meltdownT !== null && w.meltdownT !== undefined) {
+      const beat = 0.5 + 0.5 * Math.sin(w.time * 10);
+      drawVignette(ctx, '255,30,10', 0.10 + 0.12 * beat);
+    }
+
+    // The meltdown countdown IS the message while it runs: the regular
+    // banner is hidden for those seconds so the two centre-screen texts
+    // never print on top of each other.
+    if (w.meltdownT === null || w.meltdownT === undefined) drawBanner(ctx, w);
+    drawCountdown(ctx, w);
     drawDraft(ctx, w);
 
     if (w.flare === 'active') {
       const a = 0.1 + 0.06 * Math.sin(w.time * 9);
       ctx.fillStyle = `rgba(255, 60, 20, ${a})`;
+      ctx.fillRect(0, 0, CONFIG.WIDTH, CONFIG.HEIGHT);
+    }
+    // Round 3e — a furnace surge washes the screen orange while it runs.
+    if (w.crisis && w.crisis.kind === 'surge') {
+      const a = 0.08 + 0.05 * Math.sin(w.time * 7);
+      ctx.fillStyle = `rgba(255, 90, 20, ${a})`;
       ctx.fillRect(0, 0, CONFIG.WIDTH, CONFIG.HEIGHT);
     }
     // FURNACE FEVER: a pulsing gold rim around the whole screen.
@@ -940,12 +1342,12 @@ export function draw(ctx, w, ui) {
       ctx.fillRect(0, 0, CONFIG.WIDTH, CONFIG.HEIGHT);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.font = 'bold 40px monospace';
+      fitFont(ctx, t('paused.title'), 40, 'bold', CONFIG.WIDTH - 60);
       ctx.fillStyle = '#ffffff';
-      ctx.fillText('PAUSED', CONFIG.WIDTH / 2, CONFIG.HEIGHT / 2 - 12);
-      ctx.font = 'bold 15px monospace';
+      ctx.fillText(t('paused.title'), CONFIG.WIDTH / 2, CONFIG.HEIGHT / 2 - 12);
+      fitFont(ctx, t('paused.sub'), 15, 'bold', CONFIG.WIDTH - 60);
       ctx.fillStyle = '#9aa3ad';
-      ctx.fillText('Press P to resume', CONFIG.WIDTH / 2, CONFIG.HEIGHT / 2 + 28);
+      ctx.fillText(t('paused.sub'), CONFIG.WIDTH / 2, CONFIG.HEIGHT / 2 + 28);
     }
   }
   ctx.restore();

@@ -4,8 +4,10 @@
 // Date.now() — everything advances from the dt the game loop hands in, and
 // all randomness comes from the seeded RNG, so a run is reproducible.
 
-import { CONFIG, DIFFICULTY, METEOR_TYPES, METEOR_ORDER, POWERUP_TYPES, POWERUP_ORDER, WAVE_OBJECTIVES, BOONS, BOON_ORDER, BOON_REPEATABLES, SYNERGIES, SYNERGY_ORDER } from './config.js';
+import { CONFIG, DIFFICULTY, METEOR_TYPES, METEOR_ORDER, POWERUP_TYPES, POWERUP_ORDER, WAVE_OBJECTIVES, BOONS, BOON_ORDER, BOON_REPEATABLES, SYNERGIES, SYNERGY_ORDER, SHIPS } from './config.js';
 import { RNG } from './random.js';
+import { scrapForRun } from './meta.js';
+import { t, boonName, synergyName, synergyBlurb } from './i18n.js';
 
 export { METEOR_TYPES, METEOR_ORDER, POWERUP_TYPES, POWERUP_ORDER, BOONS, BOON_ORDER, SYNERGIES, SYNERGY_ORDER, DIFFICULTY };
 
@@ -13,6 +15,63 @@ export { METEOR_TYPES, METEOR_ORDER, POWERUP_TYPES, POWERUP_ORDER, BOONS, BOON_O
 export function redsUntilMeltdown(heat, flareActive) {
   const perRed = flareActive ? CONFIG.HEAT_RED_FLARE : CONFIG.HEAT_RED;
   return Math.max(0, Math.ceil((CONFIG.HEAT_MAX - heat) / perRed));
+}
+
+// ---- escalating punishment (round 3c) -------------------------------------
+// Slag punishment tier by wave: 1 = waves 1-4 (1 life), 2 = waves 5-9
+// (1 life + points), 3 = wave 10+ (1 life + more points, HEAVY SLAG).
+export function slagTier(wave) {
+  if (wave >= CONFIG.HEAVY_SLAG_MIN_WAVE) return 3;
+  if (wave >= CONFIG.SLAG_TIER2_MIN_WAVE) return 2;
+  return 1;
+}
+
+/** Score lost when a (normal) slag hits at this wave. Tier 1: none. */
+export function slagScorePenalty(wave) {
+  const t = slagTier(wave);
+  if (t === 2) return CONFIG.SLAG_PENALTY_BASE * (wave - CONFIG.SLAG_TIER2_MIN_WAVE + 1);
+  if (t === 3) return CONFIG.SLAG_PENALTY_TIER3_BASE + CONFIG.SLAG_PENALTY_BASE * (wave - CONFIG.HEAVY_SLAG_MIN_WAVE);
+  return 0;
+}
+
+/** Short label for the current slag punishment (HUD + furnace line). */
+export function slagThreatLabel(wave) {
+  const t3 = slagTier(wave);
+  if (t3 === 3) return t('threat.3', { p: slagScorePenalty(wave) });
+  if (t3 === 2) return t('threat.2', { p: slagScorePenalty(wave) });
+  return t('threat.1');
+}
+
+/** Gray spawn weight grows with the wave — more slag, more often. */
+export function grayWeight(wave) {
+  return Math.min(
+    CONFIG.GRAY_WEIGHT_MAX,
+    METEOR_TYPES.gray.weight + CONFIG.GRAY_WEIGHT_PER_WAVE * (wave - 1),
+  );
+}
+
+/** Slag falls faster as the waves climb (multiplier on the base speed). */
+export function slagSpeedMult(wave) {
+  return Math.min(CONFIG.SLAG_SPEED_MAX, 1 + CONFIG.SLAG_SPEED_PER_WAVE * (wave - 1));
+}
+
+/** Share of gray spawns that are heavy (wave 10+ only). */
+export function heavyChance(wave) {
+  if (wave < CONFIG.HEAVY_SLAG_MIN_WAVE) return 0;
+  return Math.min(
+    CONFIG.HEAVY_CHANCE_MAX,
+    CONFIG.HEAVY_CHANCE_BASE + CONFIG.HEAVY_CHANCE_PER_WAVE * (wave - CONFIG.HEAVY_SLAG_MIN_WAVE),
+  );
+}
+
+/** Fairness floor (round 3d): how many gray slag may be on screen at
+    once. Capped low on purpose — three or four slag can never cover the
+    full width, so a dodgeable gap always exists. */
+export function maxGrayOnScreen(wave) {
+  return Math.min(
+    CONFIG.GRAY_MAX_ON_SCREEN_MAX,
+    CONFIG.GRAY_MAX_ON_SCREEN_BASE + Math.floor((wave - 1) / CONFIG.GRAY_MAX_ON_SCREEN_PER_WAVE),
+  );
 }
 
 function makeObjective(wave) {
@@ -23,7 +82,9 @@ function makeObjective(wave) {
     kind: def.kind,
     target,
     progress: 0,
-    label: `${def.verb} ${target} ${def.noun}`,
+    // Label comes from the i18n dictionary at creation time (and is
+    // re-built by main.js on a language switch, so it never goes stale).
+    label: t('objective.' + def.kind, { n: target }),
   };
 }
 
@@ -117,9 +178,44 @@ function freshState(seed) {
     guidanceT: 0,
     shakeT: 0,
     meltdownFlash: 0,
-    banner: null, // { text, sub, t } centre-screen banner
+    banner: null, // { text, sub, t, kind? } centre-screen banner
+
+    // Round 3 — danger / tension feedback.
+    danger: 0, // 0 safe, 1 DANGER (hot core), 2 CRITICAL (last life / near meltdown)
+    lifeLostT: 0, // >0 while the life-lost flash + banner are playing
+    livesBeforeHit: null, // lives before the hit (HUD draws the breaking heart)
+    heartbeatT: 0, // timer for the heartbeat thump at CRITICAL danger
+
+    // Round 3 retention — stakes: what this run has banked and can lose.
+    scrapSecured: 0, // scrap locked in by clearing a boss (survives death)
+    flawlessStreak: 0, // waves cleared in a row without losing a life
+    bestFlawless: 0, // best flawless streak this run
+    livesAtWaveStart: CONFIG.LIVES_START,
+    bestChainLen: 0, // longest same-colour chain this run
+    heavyDodged: 0, // heavy slag that sailed past untouched this run
+    // Round 3 retention — near-death escapes.
+    inRedline: false, // heat is >= 95% right now
+    redlinePeak: 0, // hottest the core got during this red line
+    closeCalls: 0, // red-line escapes survived this run
+    closestCall: 0, // hottest heat ever survived this run
+    lastStandShown: false, // LAST STAND banner shown for this boss
+    ship: 'ember', // selected ship skin id (set by main.js at startRun)
     bestiary: {}, // meteorite id -> caught count
     powerupsCaught: {},
+
+    // Round 3e — meltdown countdown: seconds left to cool below 85%
+    // once the red line is crossed; null when the core is not counting.
+    meltdownT: null,
+    // Round 3e — timed crises (shower / surge), one at a time.
+    crisis: null, // { kind, t } while a timed crisis is running
+    crisisTimer: CONFIG.CRISIS_FIRST_AT, // seconds until the next one
+    lastCrisisKind: null, // crises rotate: never the same kind twice in a row
+    waveAge: 0, // seconds since this wave started
+    // Round 3d — fairness floor: a blue is always coming when hot.
+    timeSinceBlue: 0, // seconds since the last blue spawned
+    // Round 3e — boss barrage: telegraphed bolts and their warnings.
+    bolts: [], // { x, y, vy, r } falling boss bolts (hostile, not catchable)
+    telegraphs: [], // { x, t } warning markers before a volley lands
 
     // Events the renderer / audio layer consumes each frame, then clears.
     events: [],
@@ -167,24 +263,75 @@ export function createWorld(seed) {
   function spawnMeteorite() {
     // While a boss is up, its weak meteorite rains more often: the boss
     // must stay beatable (purple for the Warden, gold for the Serpent).
-    const table = METEOR_ORDER.map((id) => ({
+    // Gray slag gets heavier in the mix as the waves climb. During a
+    // meteor shower the rain is denser and bluer, so cooling stays
+    // available even while the sky is full.
+    const shower = world.crisis && world.crisis.kind === 'shower';
+    const tableFor = (excludeGray) => METEOR_ORDER.map((id) => ({
       key: id,
-      weight: (id === 'purple' && world.boss && world.boss.kind === 'warden')
-        ? CONFIG.BOSS_PURPLE_WEIGHT
-        : (id === 'gold' && world.boss && world.boss.kind === 'serpent')
-          ? CONFIG.SERPENT_GOLD_WEIGHT
-          : METEOR_TYPES[id].weight,
+      weight: excludeGray && id === 'gray' ? 0
+        : (id === 'purple' && world.boss && world.boss.kind === 'warden')
+          ? CONFIG.BOSS_PURPLE_WEIGHT
+          : (id === 'gold' && world.boss && world.boss.kind === 'serpent')
+            ? CONFIG.SERPENT_GOLD_WEIGHT
+            : (id === 'gray' ? grayWeight(world.wave)
+              : (shower && id === 'blue') ? 30
+                : (shower && id === 'red') ? 50
+                  : METEOR_TYPES[id].weight),
     }));
-    const id = rng.weighted(table);
+    let id = rng.weighted(tableFor(false));
+    // Fairness floor: never more gray on screen than the cap allows.
+    // A capped spawn becomes something else — the sky never fills with
+    // slag, so a dodgeable gap always exists.
+    if (id === 'gray') {
+      const grays = world.meteorites.filter((m) => m.id === 'gray').length;
+      if (grays >= maxGrayOnScreen(world.wave)) {
+        id = rng.weighted(tableFor(true));
+      }
+    }
     const type = METEOR_TYPES[id];
     const speed = (CONFIG.FALL_BASE_SPEED + (world.wave - 1) * CONFIG.FALL_PER_WAVE
       + rng.range(0, CONFIG.FALL_VARIANCE)) * diff().fall;
+    // Heavy slag (wave 10+): bigger, slower, unmistakable — and it costs
+    // 2 lives. The roll is seeded, so a run stays reproducible.
+    const heavy = id === 'gray' && rng.float() < heavyChance(world.wave);
+    // Splitter (wave 3+): a big cracked red boulder that breaks into two
+    // small fragments when caught. Same red, new question: where do the
+    // pieces go?
+    const split = id === 'red' && world.wave >= CONFIG.SPLITTER_MIN_WAVE
+      && rng.float() < CONFIG.SPLITTER_CHANCE;
+    if (id === 'blue') world.timeSinceBlue = 0;
     world.meteorites.push({
       id, x: rng.range(30, CONFIG.WIDTH - 30), y: -24,
-      vy: speed, r: CONFIG.METEOR_RADIUS + rng.range(-2, 4),
+      vy: speed * (id === 'gray' ? slagSpeedMult(world.wave) : 1)
+        * (heavy ? CONFIG.HEAVY_SLAG_SPEED : 1),
+      r: heavy ? CONFIG.HEAVY_SLAG_RADIUS
+        : split ? CONFIG.SPLITTER_RADIUS
+          : CONFIG.METEOR_RADIUS + rng.range(-2, 4),
       rot: rng.range(0, Math.PI * 2), spin: rng.range(-1.2, 1.2),
       wobble: rng.range(0, Math.PI * 2),
+      heavy: heavy || undefined,
+      split: split || undefined,
     });
+  }
+
+  /** Fairness floor: when the core is hot and no blue has shown up for a
+      while, one is dropped near the ship — the way out, made visible. */
+  function spawnBlueNearShip() {
+    world.timeSinceBlue = 0;
+    const x = Math.max(
+      30,
+      Math.min(
+        CONFIG.WIDTH - 30,
+        world.shipX + rng.range(-CONFIG.BLUE_FLOOR_RANGE, CONFIG.BLUE_FLOOR_RANGE),
+      ),
+    );
+    world.meteorites.push({
+      id: 'blue', x, y: -24, vy: 120, r: CONFIG.METEOR_RADIUS,
+      rot: rng.range(0, Math.PI * 2), spin: rng.range(-1, 1),
+      wobble: rng.range(0, Math.PI * 2),
+    });
+    world.events.push({ type: 'bluefloor' });
   }
 
   function spawnPowerup() {
@@ -203,7 +350,42 @@ export function createWorld(seed) {
     let m = 1;
     if (world.flare === 'active') m *= CONFIG.FLARE_SPEED_MULT;
     if (world.slowT > 0) m *= 0.5;
+    // Danger escalates the fall speed: the hotter the core / the fewer
+    // lives left, the faster everything drops.
+    if (world.danger === 2) m *= CONFIG.DANGER_SPEED_2;
+    else if (world.danger === 1) m *= CONFIG.DANGER_SPEED_1;
     return m;
+  }
+
+  /** Danger level for this run: 2 = CRITICAL (last life, or the core is
+      about to melt), 1 = DANGER (core running hot), 0 = safe. */
+  function dangerLevel() {
+    if (world.lives <= 1 || world.heat >= CONFIG.DANGER_HEAT_CRIT) return 2;
+    if (world.heat >= CONFIG.DANGER_HEAT_WARN) return 1;
+    return 0;
+  }
+
+  /** Scrap banked so far this run (live — the stakes). Clearing a boss
+      secures everything banked so far; the rest is at risk. */
+  function scrapBanked() {
+    return scrapForRun({
+      score: world.score, wave: world.wave, bossesBroken: world.bossesBroken,
+    });
+  }
+
+  /** The death payout: secured scrap survives, a share of the unsecured
+      bank is lost in the wreck. */
+  function scrapPayout() {
+    const total = scrapBanked();
+    const secured = Math.min(world.scrapSecured, total);
+    const atRisk = total - secured;
+    const lost = Math.floor(atRisk * CONFIG.SCRAP_LOSS_FRACTION);
+    return { total, secured, atRisk, lost, kept: total - lost };
+  }
+
+  /** Pick the ship skin for this run (set by main.js after startRun). */
+  function setShip(id) {
+    if (SHIPS[id]) world.ship = id;
   }
 
   function heatFor(id) {
@@ -289,7 +471,7 @@ export function createWorld(seed) {
     for (const key of Object.keys(fresh.state)) world[key] = fresh.state[key];
     world.screen = 'playing';
     world.guidanceT = CONFIG.GUIDANCE_TIME;
-    world.banner = { text: 'WAVE 1', sub: world.objective.label, t: 0, life: 2.2 };
+    world.banner = { text: t('banner.wave', { n: 1 }), sub: world.objective.label, t: 0, life: 2.2 };
     world.events.push({ type: 'start' });
   }
 
@@ -300,7 +482,7 @@ export function createWorld(seed) {
     world.heat = Math.max(0, world.heat + cooling);
     world.ventCooldown = ventCooldownMax();
     burst(world.shipX, CONFIG.SHIP_Y - 10, '#7de3ff', 18, 160);
-    addFloater(world.shipX, CONFIG.SHIP_Y - 44, `VENT ${cooling} HEAT`, '#7de3ff');
+    addFloater(world.shipX, CONFIG.SHIP_Y - 44, t('floater.vent', { n: cooling }), '#7de3ff');
     world.events.push({ type: 'vent' });
     // Tutorial step 3: press Space to vent.
     if (world.tutorial.active && world.tutorial.step === 2) {
@@ -311,11 +493,23 @@ export function createWorld(seed) {
 
   function applyCatch(m) {
     const type = METEOR_TYPES[m.id];
+    // Fragments (round 3e): a splitter's pieces are worth a flat +10 each
+    // and nothing else — no heat, no chain, no objective, no combo cost
+    // if they are missed. Catching the big rock must never punish you
+    // for the pieces it leaves behind.
+    if (m.fragment) {
+      world.score += CONFIG.FRAGMENT_POINTS;
+      addFloater(m.x, m.y - 18, `+${CONFIG.FRAGMENT_POINTS}`, type.glow);
+      burst(m.x, m.y, type.glow, 6, 100);
+      world.events.push({ type: 'catch', kind: 'fragment' });
+      return;
+    }
     // Furnace chain: same colour in a row builds a chain (a different
     // colour starts a new chain of 1). Chain tiers pay a bonus on every
     // catch while the chain holds.
     if (world.chainColor === m.id) world.chainLen += 1;
     else { world.chainColor = m.id; world.chainLen = 1; }
+    world.bestChainLen = Math.max(world.bestChainLen, world.chainLen);
     const chainMult = chainMultiplier(world.chainLen);
     // Chain tier-ups burst with light at the ship (game feel).
     if (world.chainLen === 3 || world.chainLen === 5 || world.chainLen === 8) {
@@ -326,8 +520,8 @@ export function createWorld(seed) {
       world.feverT = CONFIG.FEVER_DURATION;
       burst(world.shipX, CONFIG.SHIP_Y - 10, '#ffd23c', 30, 280);
       world.banner = {
-        text: '🔥 FURNACE FEVER! 🔥',
-        sub: `Chain ×8 — every point DOUBLED for ${CONFIG.FEVER_DURATION}s!`,
+        text: t('banner.fever'),
+        sub: t('banner.feverSub', { n: CONFIG.FEVER_DURATION }),
         t: 0, life: 2.0,
       };
       world.events.push({ type: 'fever' });
@@ -341,7 +535,7 @@ export function createWorld(seed) {
         || (world.lastCatchId === 'blue' && m.id === 'red'))) {
       swapBonus = CONFIG.SWAP_BONUS;
       world.heat = Math.max(0, world.heat + CONFIG.SWAP_HEAT);
-      addFloater(m.x, m.y - 38, `THERMAL SWAP +${swapBonus}`, '#7de3ff');
+      addFloater(m.x, m.y - 38, t('floater.swap', { n: swapBonus }), '#7de3ff');
       world.events.push({ type: 'swap' });
     }
     world.lastCatchId = m.id;
@@ -360,11 +554,13 @@ export function createWorld(seed) {
     world.caughtTotal += 1;
     world.bestiary[m.id] += 1;
     burst(m.x, m.y, type.glow, 10, 130);
-    const heatTxt = heatFor(m.id) > 0 ? `+${heatFor(m.id)} HEAT` : `${heatFor(m.id)} HEAT`;
+    const heatTxt = heatFor(m.id) > 0
+      ? t('floater.heatUp', { n: heatFor(m.id) })
+      : t('floater.heatDown', { n: heatFor(m.id) });
     addFloater(m.x, m.y - 18, `+${gained}`, type.glow);
     addFloater(m.x, m.y + 2, heatTxt, heatFor(m.id) > 0 ? '#ff8a3c' : '#7de3ff');
     if (world.chainLen >= 3) {
-      addFloater(m.x, m.y + 22, `CHAIN ×${world.chainLen} +${Math.round((chainMult - 1) * 100)}%`, '#ffd23c');
+      addFloater(m.x, m.y + 22, t('floater.chain', { n: world.chainLen, p: Math.round((chainMult - 1) * 100) }), '#ffd23c');
     }
     // Tutorial steps 1-2: catch a red, then a blue.
     if (world.tutorial.active && !world.tutorial.done) {
@@ -379,6 +575,21 @@ export function createWorld(seed) {
     if (world.objective.kind === m.id || world.objective.kind === 'any') {
       world.objective.progress += 1;
     }
+    // A caught splitter breaks into two small fragments that drift apart
+    // — the player chose to engage the big rock, and now judges where the
+    // pieces go. Fragments are worth a flat +10 and cost nothing if missed.
+    if (m.split) {
+      for (const vx of [-38, 38]) {
+        world.meteorites.push({
+          id: 'red',
+          x: Math.max(30, Math.min(CONFIG.WIDTH - 30, m.x + vx)),
+          y: m.y, vy: m.vy, vx, r: CONFIG.FRAGMENT_RADIUS,
+          rot: rng.range(0, Math.PI * 2), spin: 1.5,
+          wobble: rng.range(0, Math.PI * 2), fragment: true,
+        });
+      }
+      world.events.push({ type: 'split' });
+    }
     // A caught weak meteorite dents the boss's armor while it is up.
     if (world.boss) bossHit(m);
     world.events.push({ type: 'catch', kind: m.id, multiplier: world.multiplier });
@@ -387,23 +598,31 @@ export function createWorld(seed) {
       world.nextLifeAt += CONFIG.LIFE_MILESTONE;
       if (world.lives < CONFIG.LIVES_MAX) {
         world.lives += 1;
-        addFloater(world.shipX, CONFIG.SHIP_Y - 64, '+1 LIFE — 10,000 PTS!', '#ff6b81');
+        addFloater(world.shipX, CONFIG.SHIP_Y - 64, t('floater.lifeMilestone'), '#ff6b81');
         world.events.push({ type: 'powerup', kind: 'life' });
       }
     }
     checkObjective();
-    checkMeltdown();
+    // No checkMeltdown() here any more (round 3e): the core no longer
+    // melts the instant it hits 100% — crossing 95% starts a 5-second
+    // countdown, and the countdown is what takes the life.
   }
 
   function applyMiss(m) {
     // Only catchable meteorites cost the combo when missed. Slag sailing
-    // past is a successful dodge.
-    if (m.id === 'gray') return;
+    // past is a successful dodge — dodging a heavy one is worth counting.
+    if (m.id === 'gray') {
+      if (m.heavy) world.heavyDodged += 1;
+      return;
+    }
+    // Fragments cost nothing when missed — the splitter's pieces are a
+    // bonus, never a punishment.
+    if (m.fragment) return;
     // SKY REAPER: the first missed catchable each wave is forgiven —
     // streak, chain and perfect wave all survive.
     if (world.synergies.reaper && !world.freeMissUsed) {
       world.freeMissUsed = true;
-      addFloater(m.x, CONFIG.HEIGHT - 130, 'SKY REAPER — miss forgiven!', '#ffd23c');
+      addFloater(m.x, CONFIG.HEIGHT - 130, t('floater.reaper'), '#ffd23c');
       world.events.push({ type: 'reaper' });
       return;
     }
@@ -412,21 +631,58 @@ export function createWorld(seed) {
     world.chainColor = null;
     world.chainLen = 0;
     world.missedTotal += 1;
-    addFloater(m.x, CONFIG.HEIGHT - 130, 'MISSED', '#9aa3ad');
+    addFloater(m.x, CONFIG.HEIGHT - 130, t('floater.missed'), '#9aa3ad');
     world.events.push({ type: 'miss', kind: m.id });
   }
 
-  function loseLife(reason, force = false) {
+  function loseLife(reason, force = false, livesLost = 1) {
     if (world.invulnT > 0 && !force) return;
-    world.lives -= 1;
+    world.livesBeforeHit = world.lives;
+    world.lives = Math.max(0, world.lives - livesLost);
     world.streak = 0;
     world.multiplier = 1;
     world.chainColor = null;
     world.chainLen = 0;
+    world.flawlessStreak = 0; // a lost life breaks the flawless streak
     world.invulnT = CONFIG.INVULN_TIME;
-    world.shakeT = CONFIG.SHAKE_TIME;
+    // Round 3: losing a life is an EVENT, not a number change — red flash,
+    // hard shake, a freeze-frame, and a banner that says so in big red
+    // letters, so it can never be mistaken for losing points.
+    world.lifeLostT = CONFIG.LIFE_LOST_FLASH;
+    world.hitStopT = Math.max(world.hitStopT, CONFIG.LIFE_LOST_HITSTOP);
+    world.shakeT = Math.max(world.shakeT, CONFIG.LIFE_LOST_SHAKE);
     burst(world.shipX, CONFIG.SHIP_Y, '#ff4d2e', 26, 220);
-    world.events.push({ type: 'hit', reason });
+    // Round 3c: from wave 5 a (normal) slag hit also costs points — the
+    // penalty grows with the wave, and it is shown, not hidden. A heavy
+    // hit costs 2 lives instead; the lives ARE the price, no points on top.
+    let penalty = 0;
+    if (reason === 'slag' && livesLost === 1) {
+      penalty = Math.min(world.score, slagScorePenalty(world.wave));
+      world.score -= penalty;
+    }
+    const left = Math.max(0, world.lives);
+    const penaltyTxt = penalty > 0 ? t('banner.hitPenalty', { p: penalty }) : '';
+    const hitDesc = reason === 'bolt' ? t('hit.bolt')
+      : livesLost > 1 ? t('hit.heavy') : t('hit.slag');
+    // A meltdown keeps its own banner (set by triggerMeltdown just before
+    // this call); every other hit gets the LIFE LOST banner.
+    if (reason !== 'meltdown') {
+      world.banner = {
+        text: livesLost > 1 ? t('banner.lifeLost2') : t('banner.lifeLost'),
+        sub: left === 1
+          ? t('banner.hitSubLast', { desc: hitDesc }) + penaltyTxt
+          : left === 0
+            ? t('banner.hitSubDead', { desc: hitDesc }) + penaltyTxt
+            : t('banner.hitSub', { desc: hitDesc, n: left }) + penaltyTxt,
+        kind: 'life',
+        t: 0, life: CONFIG.LIFE_LOST_FLASH + 0.4,
+      };
+    }
+    addFloater(world.shipX, CONFIG.SHIP_Y - 64, livesLost > 1 ? t('life.lostMany', { n: livesLost }) : t('life.lostOne', { n: livesLost }), '#ff2e2e');
+    if (penalty > 0) {
+      addFloater(world.shipX, CONFIG.SHIP_Y - 84, t('floater.ptsLost', { n: penalty }), '#ff8a3c');
+    }
+    world.events.push({ type: 'hit', reason, livesLost, penalty });
     if (world.lives <= 0) {
       world.screen = 'gameover';
       world.events.push({ type: 'gameover' });
@@ -442,15 +698,20 @@ export function createWorld(seed) {
         world.perfectWaves += 1;
         world.events.push({ type: 'perfectwave', wave: world.wave });
       }
+      // Flawless streak: a wave cleared without losing a life extends it.
+      if (world.lives >= world.livesAtWaveStart) {
+        world.flawlessStreak += 1;
+        world.bestFlawless = Math.max(world.bestFlawless, world.flawlessStreak);
+      }
       const bonus = CONFIG.WAVE_CLEAR_BONUS * world.wave
         + (perfect ? CONFIG.PERFECT_WAVE_BONUS : 0);
       world.score += bonus;
       world.heat = Math.max(0, world.heat + CONFIG.HEAT_WAVE_CLEAR_BONUS);
       world.banner = {
-        text: `WAVE ${world.wave} CLEAR!`,
+        text: t('banner.waveClear', { n: world.wave }),
         sub: perfect
-          ? `PERFECT WAVE — nothing missed!  +${bonus} bonus  ·  core cooled −10`
-          : `Objective complete  +${bonus} bonus  ·  core cooled −10`,
+          ? t('banner.waveClearPerfect', { b: bonus })
+          : t('banner.waveClearSub', { b: bonus }),
         t: 0, life: CONFIG.WAVE_CLEAR_PAUSE,
       };
       world.events.push({ type: 'waveclear', wave: world.wave });
@@ -470,7 +731,7 @@ export function createWorld(seed) {
   }
 
   function bossName(kind) {
-    return kind === 'serpent' ? 'CINDER SERPENT' : 'FORGE WARDEN';
+    return t(kind === 'serpent' ? 'boss.serpent' : 'boss.warden');
   }
 
   function bossWeak(kind) {
@@ -478,7 +739,7 @@ export function createWorld(seed) {
   }
 
   function bossWeakName(kind) {
-    return kind === 'serpent' ? 'GOLD meteorites' : 'PURPLE volatile cores';
+    return t(kind === 'serpent' ? 'boss.weakGold' : 'boss.weakPurple');
   }
 
   function startBoss(kind) {
@@ -493,18 +754,21 @@ export function createWorld(seed) {
       dir: 1, t: 0,
       dropTimer: isSerpent ? CONFIG.SERPENT_DROP_EVERY : CONFIG.BOSS_DROP_EVERY,
       dropCount: 0,
+      attackT: CONFIG.BARRAGE_EVERY, // seconds until the first telegraphed volley
     };
+    world.lastStandShown = false;
     world.objective = {
       kind: 'boss',
       target: world.boss.hp,
       progress: 0,
-      label: `Break the ${bossName(kind)} 0/${world.boss.hp}`,
+      // No "0/5" counter: the boss bar in the HUD carries the HP, so the
+      // objective line just names the target (translated at creation time,
+      // re-built by main.js on a language switch).
+      label: t('objective.boss', { boss: bossName(kind) }),
     };
     world.banner = {
-      text: isSerpent ? '🐍 CINDER SERPENT 🐍' : '⚠ FORGE WARDEN ⚠',
-      sub: isSerpent
-        ? 'A fire-serpent coils above the furnace — catch GOLD meteorites to break it!'
-        : 'A giant slag beast guards the furnace — catch PURPLE volatile cores to break its armor!',
+      text: isSerpent ? t('banner.bossSerpent') : t('banner.bossWarden'),
+      sub: isSerpent ? t('banner.bossSerpentSub') : t('banner.bossWardenSub'),
       t: 0, life: 2.6,
     };
     world.events.push({ type: 'bosswave', wave: world.wave, kind });
@@ -519,7 +783,7 @@ export function createWorld(seed) {
     world.objective.progress += 1;
     const glow = boss.kind === 'serpent' ? '#ffd23c' : '#d68dff';
     burst(m.x, m.y, glow, 16, 180);
-    addFloater(boss.x, (boss.y || CONFIG.BOSS_Y) + 62, `${bossName(boss.kind)} HIT!`, glow);
+    addFloater(boss.x, (boss.y || CONFIG.BOSS_Y) + 62, t('floater.bossHit', { boss: bossName(boss.kind) }), glow);
     burst(boss.x, boss.y || CONFIG.BOSS_Y, glow, 12, 150);
     world.shakeT = Math.max(world.shakeT, 0.12);
     world.events.push({ type: 'bosshit', hp: boss.hp, kind: boss.kind });
@@ -532,7 +796,10 @@ export function createWorld(seed) {
     const score = isSerpent ? CONFIG.SERPENT_SCORE : CONFIG.BOSS_SCORE;
     const by = boss.y || CONFIG.BOSS_Y;
     world.boss = null;
-    world.score += score;
+    // Last stand: breaking a boss on your last life pays a bonus — the
+    // run's bravest moment, and the story you tell next run.
+    const lastStandBonus = world.lives === 1 ? CONFIG.LAST_STAND_BONUS : 0;
+    world.score += score + lastStandBonus;
     world.bossesBroken += 1;
     world.hitStopT = 0.12; // hit-stop: the break lands with a freeze-frame
     world.shakeT = Math.max(world.shakeT, 0.3);
@@ -552,13 +819,24 @@ export function createWorld(seed) {
         });
       }
     }
+    world.events.push({ type: 'bossbreak', wave: world.wave, kind: boss.kind, lastStand: lastStandBonus > 0 });
+    checkObjective();
+    // The boss-break banner goes up AFTER checkObjective: the wave-clear
+    // banner would otherwise overwrite it the same frame, and the player
+    // would never see the boss break (or the LAST STAND WON line).
     world.banner = {
-      text: `${bossName(boss.kind)} BROKEN!`,
-      sub: `+${score} points — the furnace is yours again`,
+      text: t('banner.bossBroken', { boss: bossName(boss.kind) }),
+      sub: lastStandBonus > 0
+        ? t('banner.lastStandWon', { n: score + lastStandBonus })
+        : t('banner.bossBrokenSub', { n: score }),
+      kind: 'bossbreak',
       t: 0, life: 2.2,
     };
-    world.events.push({ type: 'bossbreak', wave: world.wave, kind: boss.kind });
-    checkObjective();
+    // Clearing a boss secures everything banked so far — including the
+    // wave-clear bonus — so the scrap is safe even if the run ends in
+    // the wreck later. Set after checkObjective, so the bonus lands first.
+    world.scrapSecured = scrapBanked();
+    addFloater(world.shipX, CONFIG.SHIP_Y - 64, t('floater.scrapSecured', { n: world.scrapSecured }), '#ffd23c');
   }
 
   function bossDropSpread() {
@@ -600,6 +878,62 @@ export function createWorld(seed) {
     }
   }
 
+  // ---- timed crises (round 3e) ------------------------------------------
+  // Two timed crises rotate, one at a time, never during a boss wave:
+  // a METEOR SHOWER (dense mixed rain — judge fast, move fast) and a
+  // FURNACE SURGE (heat climbs on its own — vent or catch blue, fast).
+  // A surge always starts with the vent ready: the counter is in hand
+  // before the crisis lands.
+
+  function startCrisis(kind) {
+    world.crisis = {
+      kind,
+      t: kind === 'shower' ? CONFIG.SHOWER_DURATION : CONFIG.SURGE_DURATION,
+    };
+    world.lastCrisisKind = kind;
+    if (kind === 'shower') {
+      world.banner = {
+        text: t('banner.shower'),
+        sub: t('banner.showerSub'),
+        kind: 'danger', t: 0, life: 2.0,
+      };
+    } else {
+      world.ventCooldown = 0; // the vent is always ready when a surge hits
+      world.banner = {
+        text: t('banner.surge'),
+        sub: t('banner.surgeSub'),
+        kind: 'danger', t: 0, life: 2.0,
+      };
+    }
+    world.events.push({ type: 'crisis', kind });
+  }
+
+  function endCrisis() {
+    const kind = world.crisis.kind;
+    world.crisis = null;
+    world.crisisTimer = CONFIG.CRISIS_MIN_GAP
+      + rng.float() * (CONFIG.CRISIS_MAX_GAP - CONFIG.CRISIS_MIN_GAP);
+    world.events.push({ type: 'crisisend', kind });
+  }
+
+  /** Boss barrage (round 3e): the boss fires a volley of bolts at the
+      ship's neighbourhood — but every bolt is telegraphed first. The
+      flashing markers show exactly where they will land, 0.8s before
+      they fall. Move away and they miss. Never a guaranteed hit. */
+  function fireBarrage(boss) {
+    for (let i = 0; i < CONFIG.BARRAGE_BOLTS; i++) {
+      const x = Math.max(
+        40,
+        Math.min(
+          CONFIG.WIDTH - 40,
+          world.shipX + (i - 1) * CONFIG.BARRAGE_SPREAD + rng.range(-30, 30),
+        ),
+      );
+      world.telegraphs.push({ x, t: CONFIG.BARRAGE_TELEGRAPH });
+    }
+    world.events.push({ type: 'bossattack', bolts: CONFIG.BARRAGE_BOLTS });
+  }
+
   // ---- between-wave draft ----------------------------------------------------
 
   function openDraft() {
@@ -625,20 +959,20 @@ export function createWorld(seed) {
     world.draft = null;
     if (id === 'scrap') {
       world.score += 500;
-      addFloater(world.shipX, CONFIG.SHIP_Y - 44, 'SCRAP CACHE +500', def.color);
+      addFloater(world.shipX, CONFIG.SHIP_Y - 44, t('floater.scrapCache'), def.color);
     } else if (id === 'repair') {
       if (world.lives < CONFIG.LIVES_MAX) {
         world.lives += 1;
-        addFloater(world.shipX, CONFIG.SHIP_Y - 44, 'HULL PATCH +1 LIFE', def.color);
+        addFloater(world.shipX, CONFIG.SHIP_Y - 44, t('floater.hullPatch'), def.color);
       } else {
         world.score += 500;
-        addFloater(world.shipX, CONFIG.SHIP_Y - 44, 'HULL PATCH +500', def.color);
+        addFloater(world.shipX, CONFIG.SHIP_Y - 44, t('floater.hullPatchPts'), def.color);
       }
     } else {
       world.boons[id] = true;
       if (id === 'wide') world.catchDx = CONFIG.CATCH_DX_WIDE;
       if (id === 'aegis') world.shield = true;
-      addFloater(world.shipX, CONFIG.SHIP_Y - 44, `${def.name} FORGED!`, def.color);
+      addFloater(world.shipX, CONFIG.SHIP_Y - 44, t('floater.boonForged', { name: boonName(id) }), def.color);
     }
     burst(world.shipX, CONFIG.SHIP_Y - 10, def.color, 18, 170);
     world.events.push({ type: 'draftpick', boon: id });
@@ -657,12 +991,12 @@ export function createWorld(seed) {
       world.synergies[id] = true;
       if (id === 'tractor') world.catchDx = CONFIG.CATCH_DX_TRACTOR;
       world.banner = {
-        text: `⚡ SYNERGY FORGED: ${def.name}! ⚡`,
-        sub: def.blurb,
+        text: t('banner.synergy', { name: synergyName(id) }),
+        sub: synergyBlurb(id),
         t: 0, life: 2.4,
       };
       burst(world.shipX, CONFIG.SHIP_Y - 10, def.color, 26, 220);
-      addFloater(world.shipX, CONFIG.SHIP_Y - 64, `⚡ ${def.name} FORGED!`, def.color);
+      addFloater(world.shipX, CONFIG.SHIP_Y - 64, t('floater.synergyForged', { name: synergyName(id) }), def.color);
       world.events.push({ type: 'synergy', synergy: id });
     }
   }
@@ -673,23 +1007,31 @@ export function createWorld(seed) {
     return wouldSynergizeFor(world.boons, world.synergies, id);
   }
 
-  function checkMeltdown() {
-    if (world.heat >= CONFIG.HEAT_MAX) {
-      world.heat = CONFIG.HEAT_MELTDOWN_RESET;
-      world.meltdownFlash = 0.6;
-      world.hitStopT = 0.1;
-      world.shakeT = CONFIG.SHAKE_TIME;
-      world.banner = { text: 'CORE MELTDOWN!', sub: 'Emergency vent — 1 life lost', t: 0, life: 1.8 };
-      world.events.push({ type: 'meltdown' });
-      loseLife('meltdown', true);
-    }
+  /** Meltdown (round 3e): fired only when the 5-second countdown runs
+      out with the core still above 85%. The banner is set here, before
+      loseLife, so the LIFE LOST banner never overwrites it. */
+  function triggerMeltdown() {
+    world.heat = CONFIG.HEAT_MELTDOWN_RESET;
+    world.inRedline = false; // you did not escape — you melted down
+    world.meltdownT = null;
+    world.meltdownFlash = 0.6;
+    world.hitStopT = 0.1;
+    world.shakeT = CONFIG.SHAKE_TIME;
+    world.banner = { text: t('banner.meltdown'), sub: t('banner.meltdownSub'), kind: 'life', t: 0, life: 1.8 };
+    world.events.push({ type: 'meltdown' });
+    loseLife('meltdown', true);
   }
 
   function nextWave() {
+    const prevTier = slagTier(world.wave);
     world.wave += 1;
     world.missedAtWaveStart = world.missedTotal;
+    world.livesAtWaveStart = world.lives;
     world.intermission = false;
     world.meteorites.length = 0;
+    world.telegraphs.length = 0; // a new wave clears the old warnings
+    world.bolts.length = 0;
+    world.waveAge = 0;
     // SKY REAPER: the forgiven miss refreshes every wave.
     world.freeMissUsed = false;
     // AEGIS PLATING: every wave starts with a shield up.
@@ -698,7 +1040,17 @@ export function createWorld(seed) {
       startBoss(bossKindFor(world.wave));
     } else {
       world.objective = makeObjective(world.wave);
-      world.banner = { text: `WAVE ${world.wave}`, sub: world.objective.label, t: 0, life: 2.2 };
+      world.banner = { text: t('banner.wave', { n: world.wave }), sub: world.objective.label, t: 0, life: 2.2 };
+    }
+    // Round 3c: the punishment tier rises at waves 5 and 10 — announced
+    // on the banner (short, so it fits) and by a toast (the full story).
+    // No surprises: the player sees the stakes rise before they pay them.
+    const newTier = slagTier(world.wave);
+    if (newTier > prevTier && world.banner) {
+      world.banner.sub += isBossWave(world.wave)
+        ? (newTier === 2 ? t('banner.tierUp2Short') : t('banner.tierUp3Short'))
+        : (newTier === 2 ? t('banner.tierUp2') : t('banner.tierUp3'));
+      world.events.push({ type: 'tierup', tier: newTier });
     }
     world.events.push({ type: 'wave', wave: world.wave });
   }
@@ -708,19 +1060,19 @@ export function createWorld(seed) {
     world.powerupsCaught[p.id] += 1;
     if (p.id === 'shield') {
       world.shield = true;
-      addFloater(p.x, p.y - 16, 'SHIELD UP', def.color);
+      addFloater(p.x, p.y - 16, t('floater.shieldUp'), def.color);
     } else if (p.id === 'magnet') {
       world.magnetT = CONFIG.POWERUP_MAGNET_TIME;
-      addFloater(p.x, p.y - 16, 'MAGNET 8s', def.color);
+      addFloater(p.x, p.y - 16, t('floater.magnet'), def.color);
     } else if (p.id === 'slow') {
       world.slowT = CONFIG.POWERUP_SLOW_TIME;
-      addFloater(p.x, p.y - 16, 'SLOW TIME 8s', def.color);
+      addFloater(p.x, p.y - 16, t('floater.slow'), def.color);
     } else if (p.id === 'double') {
       world.doubleT = CONFIG.POWERUP_DOUBLE_TIME;
-      addFloater(p.x, p.y - 16, 'DOUBLE SCORE 10s', def.color);
+      addFloater(p.x, p.y - 16, t('floater.double'), def.color);
     } else if (p.id === 'life') {
       world.lives = Math.min(CONFIG.LIVES_MAX, world.lives + 1);
-      addFloater(p.x, p.y - 16, '+1 LIFE', def.color);
+      addFloater(p.x, p.y - 16, t('floater.life'), def.color);
     }
     burst(p.x, p.y, def.color, 14, 150);
     world.events.push({ type: 'powerup', kind: p.id });
@@ -744,7 +1096,7 @@ export function createWorld(seed) {
     // Hit-stop: a brief freeze-frame after a big hit (boss break,
     // meltdown, gold catch). Particles and floaters still drift.
     if (world.hitStopT > 0) {
-      world.hitStopT -= dt;
+      world.hitStopT = Math.max(0, world.hitStopT - dt);
       updateParticles(dt);
       updateFloaters(dt);
       return;
@@ -759,7 +1111,74 @@ export function createWorld(seed) {
     world.feverT = Math.max(0, world.feverT - dt);
     world.shakeT = Math.max(0, world.shakeT - dt);
     world.meltdownFlash = Math.max(0, world.meltdownFlash - dt);
+    world.lifeLostT = Math.max(0, world.lifeLostT - dt);
     world.guidanceT = Math.max(0, world.guidanceT - dt);
+    // Danger level, recomputed every frame from heat + lives. Rising a
+    // level fires an event (alarm sting + faster music); at CRITICAL the
+    // heart beats until the danger passes.
+    const prevDanger = world.danger;
+    world.danger = dangerLevel();
+    if (world.danger > prevDanger) {
+      world.events.push({ type: 'danger', level: world.danger });
+    }
+    if (world.danger === 2) {
+      world.heartbeatT -= dt;
+      if (world.heartbeatT <= 0) {
+        world.heartbeatT = world.heat >= 95
+          ? CONFIG.HEARTBEAT_INTERVAL_HOT
+          : CONFIG.HEARTBEAT_INTERVAL;
+        world.events.push({ type: 'heartbeat' });
+      }
+    } else {
+      world.heartbeatT = 0;
+    }
+    // Near-death escapes: the core crossing 95% sounds the red-line
+    // alarm AND starts a 5-second MELTDOWN COUNTDOWN (round 3e) — a
+    // visible deadline, not an instant death. Cool below 85% before it
+    // runs out and it is a CLOSE CALL; let it run out and the core melts.
+    if (world.heat >= CONFIG.REDLINE_HEAT && !world.inRedline) {
+      world.inRedline = true;
+      world.redlinePeak = world.heat;
+      world.meltdownT = CONFIG.MELTDOWN_COUNTDOWN;
+      world.banner = {
+        text: t('banner.redline'),
+        sub: t('banner.redlineSub'),
+        kind: 'danger', t: 0, life: 1.8,
+      };
+      world.events.push({ type: 'redline', heat: world.heat });
+      world.events.push({ type: 'countdown', seconds: CONFIG.MELTDOWN_COUNTDOWN });
+    } else if (world.inRedline) {
+      world.redlinePeak = Math.max(world.redlinePeak, world.heat);
+      if (world.heat < CONFIG.REDLINE_SAFE_HEAT) {
+        world.inRedline = false;
+        world.meltdownT = null;
+        world.closeCalls += 1;
+        world.closestCall = Math.max(world.closestCall, world.redlinePeak);
+        const bonus = CONFIG.CLOSE_CALL_BONUS;
+        world.score += bonus;
+        world.banner = {
+          text: t('banner.closeCall'),
+          sub: t('banner.closeCallSub', { n: 100 - Math.round(world.redlinePeak), b: bonus }),
+          kind: 'close', t: 0, life: 2.0,
+        };
+        world.events.push({ type: 'closecall', peak: world.redlinePeak, bonus });
+      } else if (world.meltdownT !== null && !world.intermission && !world.draft) {
+        // The countdown freezes while the wave is clearing or a draft is
+        // open — the player cannot act then, so the clock cannot run.
+        world.meltdownT -= dt;
+        if (world.meltdownT <= 0) triggerMeltdown();
+      }
+    }
+    // Last stand: one life left and the boss one hit from breaking.
+    if (world.boss && world.lives === 1 && world.boss.hp === 1 && !world.lastStandShown) {
+      world.lastStandShown = true;
+      world.banner = {
+        text: t('banner.lastStand'),
+        sub: t('banner.lastStandSub', { boss: bossName(world.boss.kind) }),
+        kind: 'danger', t: 0, life: 2.2,
+      };
+      world.events.push({ type: 'laststand' });
+    }
     if (world.banner) {
       world.banner.t += dt;
       if (world.banner.t >= world.banner.life) world.banner = null;
@@ -795,13 +1214,21 @@ export function createWorld(seed) {
         const every = isSerpent ? CONFIG.SERPENT_DROP_EVERY : CONFIG.BOSS_DROP_EVERY;
         boss.dropTimer = every * rng.range(0.85, 1.15);
       }
+      // Boss barrage: a telegraphed volley every few seconds while the
+      // boss is up. The markers come first; the bolts come 0.8s later.
+      // (attackT may be missing on staged boss objects — default it.)
+      boss.attackT = (boss.attackT === undefined ? CONFIG.BARRAGE_EVERY : boss.attackT) - dt;
+      if (boss.attackT <= 0) {
+        fireBarrage(boss);
+        boss.attackT = CONFIG.BARRAGE_EVERY * rng.range(0.9, 1.1);
+      }
     }
 
     // Solar flare schedule.
     if (world.flare === 'idle' && world.time >= world.nextFlareAt) {
       world.flare = 'warning';
       world.flareT = 0;
-      world.banner = { text: '⚠ SOLAR FLARE INCOMING ⚠', sub: 'Meteorites will fall faster — reds run hotter!', t: 0, life: CONFIG.FLARE_WARNING };
+      world.banner = { text: t('banner.flareWarn'), sub: t('banner.flareWarnSub'), t: 0, life: CONFIG.FLARE_WARNING };
       world.events.push({ type: 'flarewarning' });
     } else if (world.flare === 'warning') {
       world.flareT += dt;
@@ -816,8 +1243,29 @@ export function createWorld(seed) {
         world.flare = 'idle';
         world.flareT = 0;
         world.nextFlareAt = world.time + CONFIG.FLARE_EVERY;
-        world.banner = { text: 'FLARE PASSED', sub: 'The furnace steadies… for now.', t: 0, life: 1.6 };
+        world.banner = { text: t('banner.flarePassed'), sub: t('banner.flarePassedSub'), t: 0, life: 1.6 };
       }
+    }
+
+    // Timed crises (round 3e): one at a time, never during a boss wave
+    // or the first seconds of a wave, and never twice in a row the same
+    // kind — the rotation itself is the fairness. A surge heats the core
+    // on its own while it runs.
+    world.waveAge += dt;
+    world.crisisTimer -= dt;
+    if (!world.crisis && world.crisisTimer <= 0 && !world.boss
+      && world.wave >= 2 && world.waveAge > 5) {
+      const kind = world.lastCrisisKind === 'shower' ? 'surge'
+        : world.lastCrisisKind === 'surge' ? 'shower'
+          : (rng.float() < 0.5 ? 'shower' : 'surge');
+      startCrisis(kind);
+    }
+    if (world.crisis) {
+      world.crisis.t -= dt;
+      if (world.crisis.kind === 'surge') {
+        world.heat = Math.min(CONFIG.HEAT_MAX, world.heat + CONFIG.SURGE_HEAT_PER_S * dt);
+      }
+      if (world.crisis.t <= 0) endCrisis();
     }
 
     // Ship movement: keyboard, or mouse target if the pointer moved recently.
@@ -834,15 +1282,25 @@ export function createWorld(seed) {
 
     if (input.ventPressed) vent();
 
-    // Spawning.
+    // Spawning. During a meteor shower the rain comes much denser.
     world.spawnTimer -= dt;
     if (world.spawnTimer <= 0) {
       spawnMeteorite();
-      const interval = Math.max(
-        CONFIG.SPAWN_MIN_INTERVAL,
-        CONFIG.SPAWN_BASE_INTERVAL - (world.wave - 1) * CONFIG.SPAWN_PER_WAVE,
-      ) * diff().spawn;
+      const interval = (world.crisis && world.crisis.kind === 'shower')
+        ? CONFIG.SHOWER_INTERVAL
+        : Math.max(
+          CONFIG.SPAWN_MIN_INTERVAL,
+          CONFIG.SPAWN_BASE_INTERVAL - (world.wave - 1) * CONFIG.SPAWN_PER_WAVE,
+        ) * diff().spawn;
       world.spawnTimer = interval * rng.range(0.75, 1.25);
+    }
+    // Fairness floor: when the core is hot and no blue has shown up for
+    // a while, one is dropped near the ship — the way out, made visible.
+    world.timeSinceBlue += dt;
+    if (world.timeSinceBlue > CONFIG.BLUE_FLOOR_DELAY
+      && world.heat >= CONFIG.BLUE_FLOOR_HEAT
+      && !world.meteorites.some((m) => m.id === 'blue')) {
+      spawnBlueNearShip();
     }
     world.powerTimer -= dt;
     if (world.powerTimer <= 0) {
@@ -855,10 +1313,17 @@ export function createWorld(seed) {
     const catchY = CONFIG.SHIP_Y;
     for (let i = world.meteorites.length - 1; i >= 0; i--) {
       const m = world.meteorites[i];
-      m.y += m.vy * mult * dt;
+      // Fairness floor: gray slag can never fall faster than the cap —
+      // not even during a solar flare — so the player always has at
+      // least ~0.9s to react to a slag that appears at the top.
+      const effVy = m.id === 'gray' ? Math.min(m.vy * mult, CONFIG.GRAY_MAX_VY) : m.vy * mult;
+      m.y += effVy * dt;
       m.rot += m.spin * dt;
       m.wobble += dt * 3;
       m.x += Math.sin(m.wobble) * 12 * dt;
+      // Splitter fragments drift apart sideways.
+      if (m.vx) m.x += m.vx * dt;
+      m.x = Math.max(16, Math.min(CONFIG.WIDTH - 16, m.x));
       if (world.magnetT > 0 && m.id !== 'gray') {
         const dx = world.shipX - m.x;
         m.x += Math.max(-260 * dt, Math.min(260 * dt, dx * 3 * dt));
@@ -876,10 +1341,11 @@ export function createWorld(seed) {
           if (world.shield) {
             world.shield = false;
             burst(m.x, m.y, '#7de3ff', 18, 180);
-            addFloater(m.x, m.y - 18, 'SHIELD BLOCKED!', '#7de3ff');
+            addFloater(m.x, m.y - 18, t('floater.shieldBlock'), '#7de3ff');
             world.events.push({ type: 'shieldblock' });
           } else {
-            loseLife('slag');
+            // Heavy slag (wave 10+) costs 2 lives.
+            loseLife('slag', false, m.heavy ? 2 : 1);
           }
           world.meteorites.splice(i, 1);
         } else {
@@ -888,12 +1354,16 @@ export function createWorld(seed) {
         }
         continue;
       }
-      // Graze: slag that brushes past the ship without hitting pays.
+      // Graze: slag that brushes past the ship without hitting pays —
+      // heavy slag pays double, for the bigger risk.
       if (m.id === 'gray' && !m.grazed && m.y > catchY + CONFIG.CATCH_DY
         && m.y < catchY + 90 && dx < grazeBand()) {
         m.grazed = true;
-        world.score += grazeBonus();
-        addFloater(m.x, m.y - 18, `GRAZE +${grazeBonus()}`, '#7de3ff');
+        const bonus = m.heavy
+          ? Math.max(CONFIG.HEAVY_GRAZE_BONUS, grazeBonus())
+          : grazeBonus();
+        world.score += bonus;
+        addFloater(m.x, m.y - 18, t('floater.graze', { n: bonus }), '#7de3ff');
         world.events.push({ type: 'graze' });
       }
       if (m.y > CONFIG.HEIGHT - CONFIG.FURNACE_HEIGHT + 10) {
@@ -904,8 +1374,8 @@ export function createWorld(seed) {
           world.tutorial.done = true;
           world.tutorial.active = false;
           world.banner = {
-            text: 'TUTORIAL COMPLETE!',
-            sub: 'You know the forge now — catch red, cool with blue, vent with Space.',
+            text: t('banner.tutorialDone'),
+            sub: t('banner.tutorialDoneSub'),
             t: 0, life: 2.4,
           };
           world.events.push({ type: 'tutorialdone' });
@@ -913,6 +1383,39 @@ export function createWorld(seed) {
         applyMiss(m);
         world.meteorites.splice(i, 1);
       }
+    }
+
+    // Boss barrage: telegraphs count down, then become falling bolts.
+    // A bolt is hostile, not catchable — it hits like slag (1 life),
+    // but a shield blocks it, and simply not being there dodges it.
+    for (let i = world.telegraphs.length - 1; i >= 0; i--) {
+      const tg = world.telegraphs[i];
+      tg.t -= dt;
+      if (tg.t <= 0) {
+        world.bolts.push({
+          x: tg.x,
+          y: (world.boss ? (world.boss.y || CONFIG.BOSS_Y) : CONFIG.BOSS_Y) + 50,
+          vy: CONFIG.BARRAGE_BOLT_SPEED, r: 10,
+        });
+        world.telegraphs.splice(i, 1);
+      }
+    }
+    for (let i = world.bolts.length - 1; i >= 0; i--) {
+      const b = world.bolts[i];
+      b.y += b.vy * dt;
+      if (Math.abs(b.y - catchY) < CONFIG.CATCH_DY && Math.abs(b.x - world.shipX) < world.catchDx) {
+        if (world.shield) {
+          world.shield = false;
+          burst(b.x, b.y, '#7de3ff', 18, 180);
+          addFloater(b.x, b.y - 18, t('floater.shieldBlock'), '#7de3ff');
+          world.events.push({ type: 'shieldblock' });
+        } else {
+          loseLife('bolt');
+        }
+        world.bolts.splice(i, 1);
+        continue;
+      }
+      if (b.y > CONFIG.HEIGHT - CONFIG.FURNACE_HEIGHT + 10) world.bolts.splice(i, 1);
     }
 
     // Power-ups fall and get caught.
@@ -971,6 +1474,9 @@ export function createWorld(seed) {
     applyDraft,
     applyMeta,
     setDifficulty,
+    setShip,
+    scrapBanked,
+    scrapPayout,
     takeEvents,
     wouldSynergize,
     chainMultiplier,

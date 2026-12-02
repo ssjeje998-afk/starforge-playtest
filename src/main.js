@@ -3,8 +3,8 @@
 // and the bridge between world events and procedural audio. No gameplay
 // logic lives here — that is world.js's job.
 
-import { CONFIG, DIFFICULTY, METEOR_TYPES, METEOR_ORDER, POWERUP_TYPES } from './config.js';
-import { createWorld } from './world.js';
+import { CONFIG, DIFFICULTY, METEOR_TYPES, METEOR_ORDER, POWERUP_TYPES, SHIPS, SHIP_ORDER } from './config.js';
+import { createWorld, slagTier, slagScorePenalty } from './world.js';
 import { createInput } from './input.js';
 import { draw, draftCardRects, musicButtonRect } from './render.js';
 import { AudioSys } from './audio.js';
@@ -14,8 +14,20 @@ import { freshSeed } from './random.js';
 import { loadSprites } from './sprites.js';
 import {
   loadMeta, saveMeta, UPGRADES, UPGRADE_ORDER, UPGRADE_MAX_LEVEL, ACHIEVEMENTS, ACHIEVEMENT_ORDER,
-  scrapForRun, buyUpgrade, upgradeCost, checkAchievements,
+  buyUpgrade, upgradeCost, checkAchievements,
+  isShipUnlocked, checkShipUnlocks, nextGoal,
 } from './meta.js';
+import {
+  t, getLang, setLang, nextLang, loadSavedLang, LANGS,
+  meteorName, meteorCounter, meteorEffectText, powerupName,
+  upgradeName, upgradeBlurb, achName, achBlurb,
+  shipName, shipBlurb, diffName,
+} from './i18n.js';
+
+// Language first: the saved language must be loaded BEFORE the world is
+// created, because the first objective label is translated at creation.
+loadSavedLang();
+window.__i18n = { getLang, setLang, nextLang, t };
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
@@ -42,6 +54,18 @@ try {
   if (d && DIFFICULTY[d]) difficulty = d;
 } catch (e) {
   difficulty = 'normal';
+}
+// HARD is earned: it stays locked until the Cinder Serpent is broken once.
+if (difficulty === 'hard' && !meta.totals.hardUnlocked) difficulty = 'normal';
+
+// Ship skin, picked on the title screen, persisted across sessions.
+const SHIP_KEY = 'starforge-ship-v1';
+let selectedShip = 'ember';
+try {
+  const s = localStorage.getItem(SHIP_KEY);
+  if (s && SHIPS[s] && isShipUnlocked(meta, s)) selectedShip = s;
+} catch (e) {
+  selectedShip = 'ember';
 }
 
 // Tutorial: shown on the first run ever (until all 4 steps are done).
@@ -100,7 +124,7 @@ function feedAchievements(evt) {
     saveMeta(meta);
     refreshScrapLine();
     for (const def of unlocked) {
-      showToast(`🏆 ACHIEVEMENT UNLOCKED: <b>${def.name}</b> — +${def.reward} scrap!`);
+      showToast(t('toast.ach', { name: `<b>${achName(def.id)}</b>`, r: def.reward }));
       audio.waveClearSound();
     }
   }
@@ -110,7 +134,7 @@ function feedAchievements(evt) {
 function refreshScrapLine() {
   if (!scrapLineEl) return;
   scrapLineEl.textContent = meta.scrap > 0
-    ? `🔧 SCRAP ${meta.scrap.toLocaleString('en-US')} — spend it in the FORGE`
+    ? t('title.scrap', { n: meta.scrap.toLocaleString('en-US') })
     : '';
 }
 
@@ -126,7 +150,7 @@ try {
 function refreshBestLine() {
   if (!bestLineEl) return;
   bestLineEl.textContent = bestScore > 0
-    ? `BEST SCORE ${bestScore.toLocaleString('en-US')}`
+    ? t('title.best', { n: bestScore.toLocaleString('en-US') })
     : '';
 }
 
@@ -137,6 +161,79 @@ function showTitle() {
   refreshBestLine();
   refreshScrapLine();
   refreshDifficultyUI();
+  refreshShipUI();
+  refreshGoalLine();
+}
+
+// The last death payout + unlocks, kept so a language switch can rebuild
+// the game-over screen WITHOUT re-running showGameOver (which would pay
+// the scrap out a second time).
+let lastPayout = null;
+let lastIsBest = false;
+let lastNewShips = [];
+
+/** The game-over stats block, built from the current language. Pure
+    rendering — no meta writes, so applyLanguage can call it freely. */
+function buildFinalStatsHTML() {
+  const payout = lastPayout || { kept: 0, lost: 0, secured: 0 };
+  const bestWave = meta.totals.bestWave;
+  // "One more run" hooks: how close the player came, in every dimension.
+  const waveHook = w.wave >= bestWave
+    ? t('over.waveNewBest', { n: `<b>${w.wave}</b>` })
+    : t('over.waveHook', { n: `<b>${w.wave}</b>`, b: `<b>${bestWave}</b>` });
+  const chainHook = w.bestChainLen >= 3
+    ? t('over.chainHook', { n: `<b>${w.bestChainLen}</b>` })
+    : '';
+  const flawlessHook = w.bestFlawless >= 2
+    ? t('over.flawlessHook', { n: `<b>${w.bestFlawless}</b>` })
+    : '';
+  const closeHook = w.closeCalls > 0
+    ? t('over.closeHook', { n: `<b>${w.closeCalls}</b>`, p: `<b>${Math.round(w.closestCall)}</b>` })
+    : '';
+  const scrapHook = payout.lost > 0
+    ? t('over.scrapLost', { k: `<b>${payout.kept}</b>`, lost: `<b>${payout.lost}</b>` }) +
+      (payout.secured > 0
+        ? ' ' + t('over.scrapSecuredNote', { n: payout.secured })
+        : ' ' + t('over.scrapSecureTip'))
+    : t('over.scrapAllKept', { k: `<b>${payout.kept}</b>` });
+  // Progress to the next locked ship, in exact numbers.
+  let shipProgress = '';
+  const lockedShip = SHIP_ORDER.find((id) => !isShipUnlocked(meta, id));
+  if (lockedShip) {
+    const def = SHIPS[lockedShip];
+    const name = shipName(lockedShip);
+    if (def.unlock.type === 'score') {
+      const cur = meta.totals.bestScore;
+      const need = def.unlock.value - cur;
+      shipProgress = need > 0
+        ? t('over.shipScore', { ship: name, cur: `<b>${cur.toLocaleString('en-US')}</b>`, need: def.unlock.value.toLocaleString('en-US'), left: `<b>${need.toLocaleString('en-US')}</b>` })
+        : '';
+    } else {
+      const cur = meta.totals.bestWave;
+      const need = def.unlock.value - cur;
+      shipProgress = need > 0
+        ? (need === 1
+          ? t('over.shipWaveOne', { ship: name, cur: `<b>${cur}</b>`, need: def.unlock.value })
+          : t('over.shipWaveMany', { ship: name, cur: `<b>${cur}</b>`, need: def.unlock.value, left: `<b>${need}</b>` }))
+        : '';
+    }
+  }
+  const shipHook = lastNewShips.length > 0
+    ? lastNewShips.map((s) => t('over.shipUnlocked', { name: `<b>${shipName(s.id)}</b>` })).join('<br>')
+    : '';
+  const goal = nextGoal(meta);
+  return `${t('over.finalScore')} <b>${w.score.toLocaleString('en-US')}</b> &nbsp;·&nbsp; ` +
+    `${t('over.wave')} <b>${w.wave}</b> &nbsp;·&nbsp; ${t('over.bestCombo')} <b>×${w.bestCombo}</b><br>` +
+    `${t('over.caught')} <b>${w.caughtTotal}</b> &nbsp;·&nbsp; ${t('over.missed')} <b>${w.missedTotal}</b> &nbsp;·&nbsp; ${t('over.bosses')} <b>${w.bossesBroken}</b><br>` +
+    `${scrapHook} &nbsp;·&nbsp; ${t('over.totalScrap')} <b>${meta.scrap.toLocaleString('en-US')}</b><br>` +
+    `${waveHook}<br>` +
+    (chainHook ? `${chainHook}<br>` : '') +
+    (flawlessHook ? `${flawlessHook}<br>` : '') +
+    (closeHook ? `${closeHook}<br>` : '') +
+    (shipProgress ? `${shipProgress}<br>` : '') +
+    (shipHook ? `${shipHook}<br>` : '') +
+    `🎯 ${t('over.next')} <b>${goal.text}</b><br>` +
+    (lastIsBest ? t('over.newBest') : `${t('over.bestScore')} <b>${bestScore.toLocaleString('en-US')}</b>`);
 }
 
 function showGameOver() {
@@ -152,18 +249,25 @@ function showGameOver() {
       /* storage unavailable (private mode) — the run still counts */
     }
   }
-  // Scrap payout for the finished run (cross-run currency).
-  const earned = scrapForRun({ score: w.score, wave: w.wave, bossesBroken: w.bossesBroken });
-  meta.scrap += earned;
+  // Retention — the death payout: secured scrap survives, 30% of the
+  // unsecured bank is lost in the wreck. Losing something real is what
+  // makes the next run matter.
+  const payout = api.scrapPayout();
+  meta.scrap += payout.kept;
+  // Run records for the "one more run" hooks.
+  meta.totals.bestFlawless = Math.max(meta.totals.bestFlawless || 0, w.bestFlawless);
+  meta.totals.closeCalls = (meta.totals.closeCalls || 0) + w.closeCalls;
+  meta.totals.closestCall = Math.max(meta.totals.closestCall || 0, w.closestCall);
+  const newShips = checkShipUnlocks(meta, { score: w.score, wave: w.wave });
   feedAchievements({ type: 'gameover', score: w.score, wave: w.wave });
   saveMeta(meta);
   refreshScrapLine();
-  finalStatsEl.innerHTML =
-    `FINAL SCORE <b>${w.score.toLocaleString('en-US')}</b> &nbsp;·&nbsp; ` +
-    `WAVE <b>${w.wave}</b> &nbsp;·&nbsp; BEST COMBO <b>×${w.bestCombo}</b><br>` +
-    `METEORITES CAUGHT <b>${w.caughtTotal}</b> &nbsp;·&nbsp; MISSED <b>${w.missedTotal}</b> &nbsp;·&nbsp; BOSSES BROKEN <b>${w.bossesBroken}</b><br>` +
-    `🔧 SCRAP EARNED <b>+${earned}</b> &nbsp;·&nbsp; TOTAL SCRAP <b>${meta.scrap.toLocaleString('en-US')}</b><br>` +
-    (isBest ? `★ NEW BEST SCORE! ★` : `BEST SCORE <b>${bestScore.toLocaleString('en-US')}</b>`);
+  refreshShipUI();
+  refreshGoalLine();
+  lastPayout = payout;
+  lastIsBest = isBest;
+  lastNewShips = newShips;
+  finalStatsEl.innerHTML = buildFinalStatsHTML();
 }
 
 function hideOverlays() {
@@ -177,19 +281,31 @@ function hideOverlays() {
 }
 
 function bestiaryRowsHTML() {
+  // Round 3c: the slag row shows the punishment at the CURRENT wave, so
+  // the rising stakes are readable in the bestiary too.
+  const slagEffect = meteorEffectText(0, 0, false, true, slagTier(w.wave), slagScorePenalty(w.wave));
   return METEOR_ORDER.map((id) => {
-    const t = METEOR_TYPES[id];
+    const ty = METEOR_TYPES[id];
     const n = w.bestiary[id] || 0;
-    return `<div class="b-row">
-      <span class="b-dot" style="background:${t.color};box-shadow:0 0 12px ${t.glow}"></span>
-      <span class="b-name" style="color:${t.color}">${t.name}</span>
-      <span class="b-effect">${t.effect}</span>
-      <span class="b-counter">${t.counter}</span>
-      <span class="b-count">caught: <b>${n}</b></span>
+    const effect = id === 'gray' ? slagEffect : meteorEffectText(ty.points, ty.heat, id === 'purple', false, 1);
+    return `<div class="b-row${id === 'gray' ? ' b-danger' : ''}">
+      <span class="b-dot" style="background:${ty.color};box-shadow:0 0 12px ${ty.glow}"></span>
+      <span class="b-name" style="color:${ty.color}">${ty.glyph} ${meteorName(id)}</span>
+      <span class="b-effect">${effect}</span>
+      <span class="b-counter">${meteorCounter(id)}</span>
+      <span class="b-count">${t('bestiary.caught')} <b>${n}</b></span>
     </div>`;
   }).join('') +
-  `<div class="b-foot">Power-ups caught — ` +
-  Object.keys(POWERUP_TYPES).map((id) => `${POWERUP_TYPES[id].name}: <b>${w.powerupsCaught[id] || 0}</b>`).join(' · ') +
+  // Heavy slag: bigger, slower, flashing red — a hit costs 2 lives.
+  `<div class="b-row b-danger">
+      <span class="b-dot" style="background:#ff2e2e;box-shadow:0 0 12px #ff0000"></span>
+      <span class="b-name" style="color:#ff2e2e">${t('bestiary.heavyName')}</span>
+      <span class="b-effect">${t('bestiary.heavyEffect')}</span>
+      <span class="b-counter">${w.wave >= 10 ? t('bestiary.heavyHere') : t('bestiary.heavySoon')}</span>
+      <span class="b-count">${t('bestiary.dodged')} <b>${w.heavyDodged || 0}</b></span>
+    </div>` +
+  `<div class="b-foot">${t('bestiary.powerups')}` +
+  Object.keys(POWERUP_TYPES).map((id) => `${powerupName(id)}: <b>${w.powerupsCaught[id] || 0}</b>`).join(' · ') +
   `</div>`;
 }
 
@@ -208,25 +324,24 @@ function hideBestiary() {
 
 function forgeRowsHTML() {
   return UPGRADE_ORDER.map((id) => {
-    const def = UPGRADES[id];
     const lvl = meta.upgrades[id];
     const maxed = lvl >= UPGRADE_MAX_LEVEL;
     const cost = maxed ? null : upgradeCost(meta, id);
     const afford = cost !== null && meta.scrap >= cost;
     const pip = '●'.repeat(lvl) + '○'.repeat(UPGRADE_MAX_LEVEL - lvl);
     const btn = maxed
-      ? `<span class="forge-max">MAXED ✓</span>`
-      : `<button class="forge-buy" data-upgrade="${id}" ${afford ? '' : 'disabled'}>${cost} scrap</button>`;
+      ? `<span class="forge-max">${t('forge.maxed')}</span>`
+      : `<button class="forge-buy" data-upgrade="${id}" ${afford ? '' : 'disabled'}>${t('forge.buy', { n: cost })}</button>`;
     return `<div class="forge-row">
       <div class="forge-info">
-        <div class="forge-name">${def.name} <span class="forge-pips">${pip}</span></div>
-        <div class="forge-desc">${def.blurb}</div>
+        <div class="forge-name">${upgradeName(id)} <span class="forge-pips">${pip}</span></div>
+        <div class="forge-desc">${upgradeBlurb(id)}</div>
       </div>${btn}</div>`;
   }).join('');
 }
 
 function renderForge() {
-  forgeScrapEl.innerHTML = `🔧 SCRAP <b>${meta.scrap.toLocaleString('en-US')}</b> — earn scrap every run (1 per 100 points + bosses + waves)`;
+  forgeScrapEl.innerHTML = t('forge.scrap', { n: `<b>${meta.scrap.toLocaleString('en-US')}</b>` });
   forgeRowsEl.innerHTML = forgeRowsHTML();
 }
 
@@ -252,7 +367,7 @@ function buyUpgradeHandler(ev) {
     audio.waveClearSound();
     renderForge();
     refreshScrapLine();
-    showToast(`🔧 FORGE: <b>${UPGRADES[btn.dataset.upgrade].name}</b> upgraded to level ${meta.upgrades[btn.dataset.upgrade]}!`);
+    showToast(t('toast.forge', { name: `<b>${upgradeName(btn.dataset.upgrade)}</b>`, n: meta.upgrades[btn.dataset.upgrade] }));
   } else {
     audio.boonSound();
   }
@@ -270,15 +385,15 @@ function achievementsRowsHTML() {
     return `<div class="ach-row ${cls}">
       <div class="ach-icon">${unlocked ? '🏆' : '🔒'}</div>
       <div class="ach-info">
-        <div class="ach-name">${def.name} <span class="ach-reward">+${def.reward} scrap</span></div>
-        <div class="ach-desc">${def.blurb}</div>${progTxt}
+        <div class="ach-name">${achName(id)} <span class="ach-reward">${t('ach.reward', { n: def.reward })}</span></div>
+        <div class="ach-desc">${achBlurb(id)}</div>${progTxt}
       </div></div>`;
   }).join('');
 }
 
 function renderAchievements() {
   const done = ACHIEVEMENT_ORDER.filter((id) => meta.achievements[id]).length;
-  achRowsEl.innerHTML = `<div class="ach-count">Unlocked ${done} of ${ACHIEVEMENT_ORDER.length} — each one pays scrap.</div>` + achievementsRowsHTML();
+  achRowsEl.innerHTML = `<div class="ach-count">${t('ach.count', { done, total: ACHIEVEMENT_ORDER.length })}</div>` + achievementsRowsHTML();
 }
 
 function showAchievements() {
@@ -299,6 +414,7 @@ function startGame() {
   audio.clickSound();
   api.startRun(freshSeed());
   api.setDifficulty(difficulty);
+  api.setShip(selectedShip);
   api.applyMeta(meta);
   // Step-by-step tutorial on the first run ever (until all 4 steps done).
   if (!tutorialDone) {
@@ -312,14 +428,14 @@ function startGame() {
 function toggleMute() {
   audio.unlock();
   const muted = audio.toggleMute();
-  muteBtn.textContent = muted ? '🔇 SFX OFF' : '🔊 SFX ON';
+  muteBtn.textContent = muted ? t('controls.sfxOff') : t('controls.sfxOn');
 }
 
 /** The music toggle: background music only, sound effects are untouched.
     Works on every screen (title, playing, game over). */
 function refreshMusicBtn() {
   if (!musicBtn) return;
-  musicBtn.textContent = music.enabled ? '🎵 MUSIC ON' : '🔇 MUSIC OFF';
+  musicBtn.textContent = music.enabled ? t('controls.musicOn') : t('controls.musicOff');
 }
 
 function toggleMusic() {
@@ -338,6 +454,12 @@ refreshMusicBtn();
 // Difficulty picker (title screen).
 function setDifficultyUI(d) {
   if (!DIFFICULTY[d]) return;
+  // HARD is earned: locked until the Cinder Serpent is broken once.
+  if (d === 'hard' && !meta.totals.hardUnlocked) {
+    showToast(t('toast.hardLocked'));
+    audio.clickSound();
+    return;
+  }
   difficulty = d;
   try {
     localStorage.setItem(DIFF_KEY, d);
@@ -352,6 +474,134 @@ function refreshDifficultyUI() {
   document.querySelectorAll('.diff-btn').forEach((b) => {
     b.classList.toggle('diff-selected', b.dataset.diff === difficulty);
   });
+  const labels = { easy: '🟢 ', normal: '🟡 ', hard: '🔴 ' };
+  document.querySelectorAll('.diff-btn').forEach((b) => {
+    const locked = b.dataset.diff === 'hard' && !meta.totals.hardUnlocked;
+    b.textContent = (locked ? '🔒 ' : labels[b.dataset.diff]) + diffName(b.dataset.diff);
+    b.classList.toggle('diff-locked', locked);
+  });
+}
+
+// Ship picker (title screen): locked ships show what unlocks them.
+function setShipUI(id) {
+  if (!SHIPS[id]) return;
+  if (!isShipUnlocked(meta, id)) {
+    showToast(t('toast.shipLocked', { name: `<b>${shipName(id)}</b>`, blurb: shipBlurb(id) }));
+    audio.clickSound();
+    return;
+  }
+  selectedShip = id;
+  try {
+    localStorage.setItem(SHIP_KEY, id);
+  } catch (e) {
+    /* storage unavailable — the pick still applies to this session */
+  }
+  refreshShipUI();
+  audio.clickSound();
+}
+
+function refreshShipUI() {
+  document.querySelectorAll('.ship-btn').forEach((b) => {
+    const locked = !isShipUnlocked(meta, b.dataset.ship);
+    b.classList.toggle('ship-selected', b.dataset.ship === selectedShip);
+    b.classList.toggle('ship-locked', locked);
+    b.textContent = locked ? `🔒 ${shipName(b.dataset.ship)}` : `● ${shipName(b.dataset.ship)}`;
+    b.title = locked ? shipBlurb(b.dataset.ship) : `${shipName(b.dataset.ship)} — ${shipBlurb(b.dataset.ship)}`;
+  });
+}
+
+// The next goal, on the title screen — always one visible target.
+function refreshGoalLine() {
+  const el = document.getElementById('goal-line');
+  if (!el) return;
+  el.textContent = `🎯 ${t('over.next')} ${nextGoal(meta).text}`;
+}
+
+// ---- language -------------------------------------------------------------
+// Every DOM string lives in the i18n dictionary, so switching language is
+// a re-render, never a reload. Canvas text (HUD, banners, draft) reads
+// t() live every frame, so it follows the switch on its own. The world
+// objective label is stored state, so it is rebuilt here; the game-over
+// stats are rebuilt from the saved payout (never by re-running
+// showGameOver — that would pay the scrap out twice).
+
+function applyLanguage() {
+  document.documentElement.lang = getLang();
+  const setText = (id, key) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = t(key);
+  };
+  const setHTML = (id, key) => {
+    const el = document.getElementById(id);
+    if (el) el.innerHTML = t(key);
+  };
+  setText('title-tagline', 'title.tagline');
+  setText('title-volume', 'title.volume');
+  setText('diff-label', 'title.difficulty');
+  setText('ship-label', 'title.ship');
+  setHTML('howto', 'howto.body');
+  setText('start-btn', 'title.start');
+  setText('start-hint', 'title.startHint');
+  setText('gameover-title', 'gameover.title');
+  setText('gameover-tagline', 'gameover.tagline');
+  setText('restart-btn', 'gameover.restart');
+  setText('restart-hint', 'gameover.restartHint');
+  setText('bestiary-title', 'bestiary.title');
+  setText('bestiary-sub', 'bestiary.sub');
+  setText('bestiary-close', 'bestiary.close');
+  setText('forge-title', 'forge.title');
+  setText('forge-sub', 'forge.sub');
+  setText('forge-close', 'forge.close');
+  setText('forge-start-btn', 'forge.start');
+  setText('ach-title', 'ach.title');
+  setText('ach-sub', 'ach.sub');
+  setText('achievements-close', 'ach.close');
+  setText('achievements-start-btn', 'ach.play');
+  setText('bestiary-btn', 'controls.bestiary');
+  setText('forge-btn', 'controls.forge');
+  setText('achievements-btn', 'controls.achievements');
+  setText('lang-btn', 'controls.lang');
+  setHTML('keys-line', 'keys.line1');
+  const keysEl = document.getElementById('keys-line');
+  if (keysEl) keysEl.innerHTML += t('keys.line2');
+  refreshBestLine();
+  refreshScrapLine();
+  refreshDifficultyUI();
+  refreshShipUI();
+  refreshGoalLine();
+  refreshMusicBtn();
+  if (muteBtn) muteBtn.textContent = audio.muted ? t('controls.sfxOff') : t('controls.sfxOn');
+  // Open panels re-render in the new language.
+  if (w.bestiaryOpen) bestiaryRowsEl.innerHTML = bestiaryRowsHTML();
+  if (!forgeEl.classList.contains('hidden')) renderForge();
+  if (!achEl.classList.contains('hidden')) renderAchievements();
+  // The stored objective label (frozen at wave creation) is rebuilt.
+  if (w.objective) {
+    if (w.objective.kind === 'boss' && w.boss) {
+      w.objective.label = t('objective.boss', { boss: api.bossName(w.boss.kind) });
+    } else if (w.objective.kind !== 'boss') {
+      w.objective.label = t('objective.' + w.objective.kind, { n: w.objective.target });
+    }
+  }
+  // The game-over screen rebuilds from the saved payout — no re-payment.
+  if (w.screen === 'gameover' && !gameoverEl.classList.contains('hidden')) {
+    finalStatsEl.innerHTML = buildFinalStatsHTML();
+  }
+}
+
+/** Switch to a language code (button / programmatic). Unknown codes are ignored. */
+function setLanguage(code) {
+  if (!setLang(code)) return;
+  applyLanguage();
+}
+
+/** Cycle to the next language (L key / 🌐 button) and say which one. */
+function cycleLanguage() {
+  const code = nextLang();
+  applyLanguage();
+  const lang = LANGS.find((l) => l.code === code);
+  showToast(t('toast.lang', { name: lang ? lang.native : code }));
+  audio.clickSound();
 }
 
 // ---- buttons ---------------------------------------------------------------
@@ -378,8 +628,15 @@ forgeRowsEl.addEventListener('click', buyUpgradeHandler);
 document.querySelectorAll('.diff-btn').forEach((b) => {
   b.addEventListener('click', () => setDifficultyUI(b.dataset.diff));
 });
+document.querySelectorAll('.ship-btn').forEach((b) => {
+  b.addEventListener('click', () => setShipUI(b.dataset.ship));
+});
 muteBtn.addEventListener('click', toggleMute);
 musicBtn.addEventListener('click', toggleMusic);
+document.getElementById('lang-btn').addEventListener('click', () => {
+  audio.unlock();
+  cycleLanguage();
+});
 window.addEventListener('keydown', () => audio.unlock(), { once: true });
 
 // ---- screenshot staging -----------------------------------------------------
@@ -393,7 +650,10 @@ function handleEvents(events) {
     if (e.type === 'catch') {
       audio.catchSound(e.kind, e.multiplier);
       feedAchievements({ type: 'catch', kind: e.kind, score: w.score });
-    } else if (e.type === 'hit') audio.hitSound();
+    } else if (e.type === 'hit') audio.lifeLostSound();
+    else if (e.type === 'shieldblock') audio.hitSound();
+    else if (e.type === 'heartbeat') audio.heartbeatSound();
+    else if (e.type === 'danger' && e.level === 2) audio.dangerSound();
     else if (e.type === 'vent') audio.ventSound();
     else if (e.type === 'powerup') audio.powerSound();
     else if (e.type === 'waveclear') {
@@ -406,6 +666,34 @@ function handleEvents(events) {
     else if (e.type === 'bossbreak') {
       audio.waveClearSound();
       feedAchievements({ type: 'bossbreak', kind: e.kind });
+      // Breaking the Cinder Serpent unlocks HARD mode — the next goal
+      // the title screen was pointing at.
+      if (e.kind === 'serpent' && !meta.totals.hardUnlocked) {
+        meta.totals.hardUnlocked = true;
+        saveMeta(meta);
+        refreshDifficultyUI();
+        refreshGoalLine();
+        showToast(t('toast.hardUnlocked'));
+      }
+    }
+    else if (e.type === 'redline') audio.dangerSound();
+    else if (e.type === 'countdown') audio.dangerSound();
+    else if (e.type === 'crisis') {
+      // A timed crisis lands — alarm sting + a toast naming the counter,
+      // so the player knows what to do, not just that something is wrong.
+      audio.flareSound();
+      showToast(e.kind === 'shower' ? t('toast.crisisShower') : t('toast.crisisSurge'));
+    }
+    else if (e.type === 'crisisend') showToast(t('toast.crisisEnd'));
+    else if (e.type === 'bossattack') audio.dangerSound();
+    else if (e.type === 'split') audio.grazeSound();
+    else if (e.type === 'closecall') audio.powerSound();
+    else if (e.type === 'laststand') audio.dangerSound();
+    else if (e.type === 'tierup') {
+      // The punishment tier just rose — say the full story in a toast,
+      // so the player knows the new price before paying it.
+      audio.dangerSound();
+      showToast(e.tier === 2 ? t('toast.tierup2') : t('toast.tierup3'));
     }
     else if (e.type === 'bosswave') audio.flareSound();
     else if (e.type === 'graze') audio.grazeSound();
@@ -452,6 +740,9 @@ function frame(t) {
   // Works on every screen; the draft overlay blocks canvas clicks while
   // a draft is open, so the button is only live outside drafts.
   if (inp.musicPressed) toggleMusic();
+  // Language: L key cycles through all 9 languages, anywhere — title,
+  // playing, paused, game over. Immediate, no restart.
+  if (inp.langPressed) cycleLanguage();
   if (inp.clickPressed && !w.draft && inp.clickX !== null && inp.clickY !== null) {
     const mb = musicButtonRect();
     if (inp.clickX >= mb.x && inp.clickX <= mb.x + mb.w
@@ -499,15 +790,34 @@ function frame(t) {
 
   api.update(dt, inp);
   handleEvents(api.takeEvents());
-  draw(ctx, w, { musicOn: music.enabled });
+  // Round 3 — danger speeds the music up: DANGER 112 BPM, CRITICAL 128.
+  // Off-run (title / game over) the music is calm again — the danger
+  // level goes stale when the run is not playing.
+  music.setTempo(w.screen === 'playing'
+    ? (w.danger === 2 ? 1.28 : w.danger === 1 ? 1.12 : 1)
+    : 1);
+  // Round 3 — the goal line + the scrap at stake, printed on the furnace.
+  draw(ctx, w, {
+    musicOn: music.enabled,
+    goalText: nextGoal(meta).short,
+    scrapBanked: api.scrapBanked(),
+    scrapSecured: w.scrapSecured,
+  });
 
   input.endFrame();
   requestAnimationFrame(frame);
 }
 
 showTitle();
+applyLanguage();
 refreshScrapLine();
 refreshDifficultyUI();
+refreshShipUI();
+refreshGoalLine();
+
+// Test hooks for language verification.
+window.__i18n.applyLanguage = applyLanguage;
+window.__i18n.cycleLanguage = cycleLanguage;
 
 // Load the pixel-art sprites first (local files, fast), but never wait more
 // than 3s: render falls back to procedural shapes for any sprite still

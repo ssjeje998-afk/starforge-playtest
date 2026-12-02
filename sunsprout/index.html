@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>SUNSPROUT — Rain Is Rare, Your Tank Is the Garden's Lifeline</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body {
+    background: #2a1f10;
+    color: #e8eef5;
+    font-family: "Courier New", ui-monospace, monospace;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    padding: 12px;
+  }
+  #wrap {
+    position: relative;
+    width: min(960px, 96vw);
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: auto;
+    background: #aee7ff;
+    border: 2px solid #8a5a2e;
+    border-radius: 10px;
+    box-shadow: 0 0 34px rgba(255, 176, 60, 0.35), 0 0 90px rgba(255, 140, 46, 0.18);
+  }
+  .hidden { display: none !important; }
+
+  /* ---- overlays over the canvas ---- */
+  .overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    background: rgba(42, 31, 16, 0.62);
+    border-radius: 10px;
+    padding: 20px;
+    z-index: 5;
+  }
+  .game-title {
+    font-size: clamp(48px, 9vw, 88px);
+    font-weight: bold;
+    letter-spacing: 0.12em;
+    line-height: 1;
+    color: #fff3b0;
+    text-shadow:
+      0 0 12px #ffb03c,
+      0 0 34px #ff8c2e,
+      0 0 70px #ff7a1a;
+  }
+  .tagline {
+    margin-top: 10px;
+    font-size: clamp(14px, 2.2vw, 19px);
+    color: #ffd23c;
+    letter-spacing: 0.04em;
+  }
+  .volume {
+    margin-top: 14px;
+    font-size: clamp(12px, 1.8vw, 15px);
+    color: #7de3ff;
+    background: rgba(0, 0, 0, 0.55);
+    border: 1px solid rgba(125, 227, 255, 0.5);
+    border-radius: 20px;
+    padding: 7px 18px;
+  }
+  .howto {
+    margin-top: 16px;
+    max-width: 640px;
+    background: rgba(0, 0, 0, 0.6);
+    border: 1px solid rgba(255, 176, 60, 0.55);
+    border-radius: 10px;
+    padding: 12px 18px;
+    font-size: clamp(12px, 1.8vw, 14px);
+    line-height: 1.85;
+    text-align: left;
+  }
+  .howto b { color: #ffd23c; }
+  .green { color: #7ed957; } .blue { color: #2e9bff; }
+  .gold { color: #ffd23c; } .gray { color: #9aa3ad; }
+  .big-btn {
+    margin-top: 20px;
+    font-family: inherit;
+    font-size: clamp(22px, 3.4vw, 30px);
+    font-weight: bold;
+    letter-spacing: 0.1em;
+    color: #1a0a00;
+    background: linear-gradient(180deg, #fff3b0, #ffb03c 55%, #ff7a2e);
+    border: none;
+    border-radius: 12px;
+    padding: 16px 58px;
+    cursor: pointer;
+    box-shadow: 0 0 26px rgba(255, 150, 50, 0.75), 0 6px 0 #a31200;
+  }
+  .big-btn:hover { filter: brightness(1.12); }
+  .big-btn:active { transform: translateY(3px); box-shadow: 0 0 26px rgba(255, 150, 50, 0.75), 0 2px 0 #a31200; }
+  .hint { margin-top: 12px; font-size: 12px; color: #e8eef5; }
+  .best { margin-top: 10px; font-size: 14px; font-weight: bold; color: #ffd23c; letter-spacing: 0.08em; min-height: 0; }
+  .best:empty { display: none; }
+
+  #final-stats { margin-top: 12px; font-size: 16px; line-height: 1.9; color: #e8eef5; }
+  #final-stats b { color: #ffd23c; }
+  .over-title { font-size: clamp(36px, 6vw, 58px); font-weight: bold; color: #7ed957;
+    text-shadow: 0 0 18px rgba(126, 217, 87, 0.8); letter-spacing: 0.06em; }
+
+  /* ---- almanac panel ---- */
+  #almanac-panel {
+    position: absolute;
+    inset: 0;
+    z-index: 6;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(42, 31, 16, 0.72);
+    border-radius: 10px;
+    padding: 16px;
+  }
+  .a-card {
+    width: min(800px, 94%);
+    max-height: 94%;
+    overflow-y: auto;
+    background: #f5ead2;
+    color: #3a2a18;
+    border: 2px solid #8a5a2e;
+    border-radius: 12px;
+    box-shadow: 0 0 30px rgba(255, 176, 60, 0.35);
+    padding: 16px 20px;
+    text-align: left;
+  }
+  .a-card h2 { color: #2f7d32; font-size: 24px; letter-spacing: 0.08em; text-align: center; }
+  .a-card .a-sub { text-align: center; color: #6b5a3a; font-size: 12px; margin: 6px 0 10px; }
+  .a-head { margin-top: 10px; font-size: 13px; font-weight: bold; color: #8a5a2e; letter-spacing: 0.06em; }
+  .a-row {
+    display: grid;
+    grid-template-columns: 16px 110px 1fr 110px;
+    gap: 10px;
+    align-items: center;
+    padding: 8px 4px;
+    border-top: 1px solid rgba(58, 42, 24, 0.15);
+    font-size: 13px;
+  }
+  .a-dot { width: 14px; height: 14px; border-radius: 50%; display: inline-block; }
+  .a-name { font-weight: bold; }
+  .a-effect { color: #3a2a18; }
+  .a-counter { color: #6b5a3a; font-size: 12px; }
+  .a-count { text-align: right; color: #8a5a2e; }
+  .a-close {
+    display: block;
+    margin: 14px auto 0;
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: bold;
+    color: #fff;
+    background: #2f7d32;
+    border: none;
+    border-radius: 8px;
+    padding: 9px 26px;
+    cursor: pointer;
+  }
+
+  /* ---- footer buttons ---- */
+  #controls {
+    display: flex;
+    gap: 10px;
+    justify-content: center;
+    margin-top: 12px;
+    flex-wrap: wrap;
+  }
+  .ctl-btn {
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: bold;
+    letter-spacing: 0.05em;
+    color: #e8eef5;
+    background: #3a2a18;
+    border: 1px solid #ff8c2e;
+    border-radius: 8px;
+    padding: 9px 16px;
+    cursor: pointer;
+  }
+  .ctl-btn:hover { background: #4a3820; }
+  #keys-line { margin-top: 10px; font-size: 12px; color: #c9a86a; text-align: center; line-height: 1.7; }
+  #keys-line b { color: #ffd23c; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game" width="960" height="640"></canvas>
+
+  <div id="title-screen" class="overlay">
+    <div class="game-title">SUNSPROUT</div>
+    <div class="tagline">Rain is rare — your tank is the garden's lifeline.</div>
+    <div class="volume">6 crops &nbsp;·&nbsp; 3 seasons &nbsp;·&nbsp; 3 pests &nbsp;·&nbsp; 24 plots &nbsp;·&nbsp; 5 growth stages &nbsp;·&nbsp; 30 days to earn 600c</div>
+    <div id="best-line" class="best"></div>
+    <div class="howto">
+      <b>HOW TO PLAY</b><br>
+      <b>Click a plot, pick a seed, water it.</b> Crops drink every day — a dry plot wilts, two dry days and the crop dies.<br>
+      <span class="blue">💧 Water</span> comes from your tank (150L). <b>Rain</b> refills +40L and waters every plot. <b>Heatwaves</b> double the drink.<br>
+      <span class="green">🌱 Plant for the season:</span> radish loves spring (×1.5), tomato doubles in summer (×2), pumpkin doubles in autumn (×2).<br>
+      <span class="gold">🌻 Sunflowers</span> attract bees — neighbours grow and sell +25%.<br>
+      <span class="gray">🐛 Pests:</span> aphids eat ripe crops, snails eat sprouts, weeds steal moisture — click them to stop them.<br>
+      <b>Energy:</b> 12 actions a day. <b>Goal:</b> earn 600 coins by the end of Autumn (day 30).
+    </div>
+    <button id="start-btn" class="big-btn">▶ &nbsp;START PLANTING</button>
+    <div class="hint">or press ENTER — the soil is warm</div>
+  </div>
+
+  <div id="gameover-screen" class="overlay hidden">
+    <div class="over-title">SEASON OVER</div>
+    <div class="tagline">The last leaf has fallen — but the garden remembers every run.</div>
+    <div id="final-stats"></div>
+    <button id="restart-btn" class="big-btn">↻ &nbsp;PLANT AGAIN</button>
+    <div class="hint">or press ENTER</div>
+  </div>
+
+  <div id="almanac-panel" class="hidden">
+    <div class="a-card">
+      <h2>📖 GARDENER'S ALMANAC</h2>
+      <div class="a-sub">Every crop and pest in the garden — press A or CLOSE to return.</div>
+      <div id="almanac-rows"></div>
+      <button id="almanac-close" class="a-close">CLOSE [A]</button>
+    </div>
+  </div>
+</div>
+
+<div id="controls">
+  <button id="almanac-btn" class="ctl-btn">📖 ALMANAC [A]</button>
+  <button id="mute-btn" class="ctl-btn">🔊 SOUND ON</button>
+</div>
+<div id="keys-line">
+  <b>1–6</b> pick a seed &nbsp;·&nbsp; <b>W</b> water &nbsp;·&nbsp; <b>H</b> harvest &nbsp;·&nbsp; <b>X</b> pull &nbsp;·&nbsp; <b>C</b> compost &nbsp;·&nbsp; <b>E</b> end day &nbsp;·&nbsp; <b>A</b> almanac &nbsp;·&nbsp; <b>P</b> pause &nbsp;·&nbsp; <b>M</b> mute<br>
+  Click a plot with a tool to use it. Ripe crops glow gold. A dry plot wilts — water it before its second dry day.
+</div>
+
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>

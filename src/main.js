@@ -12,6 +12,7 @@ import { MusicSys } from './music.js';
 import { installShots } from './shots.js';
 import { freshSeed } from './random.js';
 import { loadSprites } from './sprites.js';
+import { LAYERS } from './layers.js';
 import {
   loadMeta, saveMeta, UPGRADES, UPGRADE_ORDER, UPGRADE_MAX_LEVEL, ACHIEVEMENTS, ACHIEVEMENT_ORDER,
   buyUpgrade, upgradeCost, checkAchievements,
@@ -40,6 +41,7 @@ const input = createInput(canvas);
 // Test hooks: let verification scripts read the world state and config.
 window.__world = w;
 window.__config = CONFIG;
+window.__layers = LAYERS; // round 5: the far/mid/near depth model
 
 // Cross-run progression (scrap, forge upgrades, achievements), persisted.
 const meta = loadMeta();

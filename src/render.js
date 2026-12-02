@@ -8,6 +8,17 @@ import { mulberry32 } from './random.js';
 import { redsUntilMeltdown, wouldSynergizeFor, slagTier, slagThreatLabel, shipFormParts, previewFormParts } from './world.js';
 import { sprites, spriteReady } from './sprites.js';
 import { t, colorName, boonName, boonBlurb, synergyName, powerupName, powerupBlurb } from './i18n.js';
+import {
+  LAYERS, layerOffset, wrapX, wrapCopies, hexRgb,
+  FAR_NEBULA, MID_ROCKS, MID_MOTES, NEAR_DEBRIS, NEAR_EMBERS,
+  NEAR_EMBER_MAX_ALPHA, RIM_SEGMENT, rimTeeth, debrisBox,
+} from './layers.js';
+
+/** '#rrggbb' + alpha -> 'rgba(r,g,b,a)'. */
+function hexA(hex, a) {
+  const { r, g, b } = hexRgb(hex);
+  return `rgba(${r},${g},${b},${a})`;
+}
 
 // Ship tilt: the hull banks into the turn. Render-only state.
 let prevShipX = CONFIG.WIDTH / 2;
@@ -55,16 +66,176 @@ function drawBackground(ctx, w) {
   g.addColorStop(1, '#2a0e12');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, CONFIG.WIDTH, CONFIG.HEIGHT);
+}
 
+// Round 5 — FAR layer: distant stars, faint nebula, dim furnace haze.
+// Slowest parallax (0.10), lightest/bluest/lowest-contrast, smallest
+// detail: the stars are tiny and cool-tinted, the nebula is huge and
+// barely there, and nothing here glows.
+function drawFarLayer(ctx, w) {
+  const off = layerOffset(w.shipX, LAYERS.far.parallax);
+  for (const n of FAR_NEBULA) {
+    const wx = wrapX(n.x - off, CONFIG.WIDTH);
+    for (const x of wrapCopies(wx, n.r)) {
+      const g = ctx.createRadialGradient(x, n.y, 0, x, n.y, n.r);
+      g.addColorStop(0, hexA(n.color, n.alpha));
+      g.addColorStop(1, hexA(n.color, 0));
+      ctx.fillStyle = g;
+      ctx.fillRect(x - n.r, n.y - n.r, n.r * 2, n.r * 2);
+    }
+  }
   for (const s of STARS) {
-    const a = 0.35 + 0.3 * Math.sin(w.time * 1.4 + s.tw);
+    const wx = wrapX(s.x - off, CONFIG.WIDTH);
+    const a = (0.3 + 0.25 * Math.sin(w.time * 1.1 + s.tw)) * LAYERS.far.alpha;
     ctx.globalAlpha = Math.max(0.05, a);
-    ctx.fillStyle = '#cfe8ff';
+    ctx.fillStyle = LAYERS.far.tint;
     ctx.beginPath();
-    ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+    ctx.arc(wx, s.y, s.r, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.globalAlpha = 1;
+  // Distant furnace haze: a faint warm band just above the furnace mouth,
+  // desaturated to a whisper so the far layer stays cool.
+  const haze = ctx.createLinearGradient(0, 470, 0, 548);
+  haze.addColorStop(0, 'rgba(255, 110, 30, 0)');
+  haze.addColorStop(1, 'rgba(255, 110, 30, 0.07)');
+  ctx.fillStyle = haze;
+  ctx.fillRect(0, 470, CONFIG.WIDTH, 78);
+}
+
+// Round 5 — MID layer: floating rocks and slow dust motes. Medium
+// parallax (0.35), muted contrast: dark silhouettes with only a faint
+// warm rim on the furnace-facing side, so they never read as meteorites
+// (no glow, no glyph, no bright colour). The gameplay layer (ship +
+// meteorites) lives at this depth, in front of the rocks.
+function drawMidLayer(ctx, w) {
+  const off = layerOffset(w.shipX, LAYERS.mid.parallax);
+  for (const r of MID_ROCKS) {
+    const wx = wrapX(r.x - off, CONFIG.WIDTH);
+    for (const x of wrapCopies(wx, r.r)) {
+      ctx.save();
+      ctx.globalAlpha = LAYERS.mid.alpha;
+      ctx.fillStyle = '#221828';
+      ctx.beginPath();
+      for (let k = 0; k < 7; k++) {
+        const a = (k / 7) * Math.PI * 2 + r.rot;
+        const rr = r.r * r.radii[k];
+        const px = x + Math.cos(a) * rr;
+        const py = r.y + Math.sin(a) * rr;
+        if (k === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
+      // Faint warm rim on the bottom edge, facing the furnace.
+      ctx.strokeStyle = 'rgba(255, 122, 46, 0.22)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(x, r.y, r.r * 0.9, Math.PI * 0.15, Math.PI * 0.85);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+  for (const m of MID_MOTES) {
+    const rise = (w.time * m.speed + m.phase * 40) % 420;
+    const y = 480 - rise;
+    const wx = wrapX(m.x - off, CONFIG.WIDTH);
+    ctx.globalAlpha = 0.5 * (0.7 + 0.3 * Math.sin(w.time + m.phase));
+    ctx.fillStyle = LAYERS.mid.tint;
+    ctx.beginPath();
+    ctx.arc(wx, y, m.r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+// Round 5 — NEAR / FOREGROUND layer: fast bright embers, opaque debris
+// in the edge strips, and the jagged furnace rim along the bottom edge.
+// Fastest parallax (0.85), full contrast, warmest colours — and the only
+// layer allowed to occlude the mid/far layers. Drawn AFTER the gameplay
+// entities but BEFORE the HUD, and confined to the occlusion bounds in
+// layers.js, so it never covers the ship, a meteorite glyph, or HUD text.
+function drawNearLayer(ctx, w) {
+  const off = layerOffset(w.shipX, LAYERS.near.parallax);
+  // Foreground embers: large, bright, fast-rising motes. Tiny (r <= 4)
+  // and semi-transparent, so they read as dust in front of the lens,
+  // never as something covering the playfield.
+  for (const e of NEAR_EMBERS) {
+    const rise = (w.time * e.speed + e.phase) % 560;
+    const y = 580 - rise;
+    const wx = wrapX(e.baseX - off, CONFIG.WIDTH);
+    const a = Math.min(
+      NEAR_EMBER_MAX_ALPHA,
+      (0.5 + 0.35 * Math.abs(Math.sin(w.time * 2 + e.phase))) * (1 - rise / 620),
+    );
+    ctx.globalAlpha = Math.max(0, a);
+    ctx.fillStyle = e.warm ? '#ffd23c' : '#ff7a2e';
+    ctx.shadowColor = '#ff7a2e';
+    ctx.shadowBlur = 8;
+    for (const x of wrapCopies(wx, e.r)) {
+      ctx.beginPath();
+      ctx.arc(x, y, e.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.shadowBlur = 0;
+  ctx.globalAlpha = 1;
+  // Edge debris: warm dark-brown chunks with a hot rim, drifting down
+  // the furnace frame strips. The strips are the frame, so the chunks
+  // are screen-anchored horizontally and only drift vertically (see
+  // layers.js). The fill is deliberately lighter than the night sky so
+  // the silhouette itself reads — a near-black chunk on a near-black
+  // background occludes nothing the eye can see.
+  for (const d of NEAR_DEBRIS) {
+    const box = debrisBox(d, w.time);
+    const cx = box.x + box.w / 2;
+    ctx.fillStyle = '#241612';
+    ctx.beginPath();
+    for (let k = 0; k < 5; k++) {
+      const t = k / 5;
+      const px = cx + (k % 2 === 0 ? -1 : 1) * (box.w / 2) * d.jag[k];
+      const py = box.y + t * box.h;
+      if (k === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+    // Hot rims on the top and bottom edges of the chunk.
+    ctx.strokeStyle = 'rgba(255, 150, 60, 0.9)';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(box.x, box.y + 2);
+    ctx.lineTo(box.x + box.w, box.y + 2);
+    ctx.moveTo(box.x, box.y + box.h - 2);
+    ctx.lineTo(box.x + box.w, box.y + box.h - 2);
+    ctx.stroke();
+  }
+  // Bottom rim: the near lip of the furnace pit, a repeating jagged
+  // silhouette sliding with the near parallax. Each tooth is a vertical
+  // gradient — hot at the lip, dark at the base — so the lip reads as
+  // glowing metal against the furnace base instead of a dark-on-dark edge.
+  for (const tooth of rimTeeth(w.shipX)) {
+    const tg = ctx.createLinearGradient(0, tooth.y, 0, CONFIG.HEIGHT);
+    tg.addColorStop(0, '#3a1c08');
+    tg.addColorStop(0.35, '#1c1008');
+    tg.addColorStop(1, '#0a0810');
+    ctx.fillStyle = tg;
+    ctx.beginPath();
+    ctx.moveTo(tooth.x, CONFIG.HEIGHT);
+    ctx.lineTo(tooth.x, tooth.y + tooth.h * 0.4);
+    ctx.lineTo(tooth.x + tooth.w / 2, tooth.y);
+    ctx.lineTo(tooth.x + tooth.w, tooth.y + tooth.h * 0.4);
+    ctx.lineTo(tooth.x + tooth.w, CONFIG.HEIGHT);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 150, 60, 0.9)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(tooth.x, tooth.y + tooth.h * 0.4);
+    ctx.lineTo(tooth.x + tooth.w / 2, tooth.y);
+    ctx.lineTo(tooth.x + tooth.w, tooth.y + tooth.h * 0.4);
+    ctx.stroke();
+  }
 }
 
 // The landmark: a huge glowing furnace spanning the bottom of the screen.
@@ -1596,12 +1767,15 @@ export function draw(ctx, w, ui) {
   }
 
   drawBackground(ctx, w);
+  drawFarLayer(ctx, w);
+  drawMidLayer(ctx, w);
   drawFurnace(ctx, w, ui);
   drawEmbers(ctx, w);
 
   if (w.screen === 'title') {
     drawTitleDrift(ctx, w);
     drawShip(ctx, w);
+    drawNearLayer(ctx, w);
   } else {
     drawBoss(ctx, w);
     drawSerpent(ctx, w);
@@ -1614,6 +1788,10 @@ export function draw(ctx, w, ui) {
     drawShip(ctx, w);
     drawParticles(ctx, w);
     drawFloaters(ctx, w);
+    // Round 5 — the foreground occludes the gameplay layer's background,
+    // never the gameplay itself (see layers.js bounds); the HUD stays on
+    // top of it.
+    drawNearLayer(ctx, w);
     drawHUD(ctx, w, ui);
     drawGuidance(ctx, w);
 

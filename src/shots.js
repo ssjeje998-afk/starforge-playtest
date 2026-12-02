@@ -597,9 +597,39 @@ export function installShots(api, hooks) {
       return 'dense';
     },
 
+    /** Round 5 — visual depth: a clean wave-3 scene with no boss, so the
+        three background layers read on their own: far nebula + stars,
+        mid rocks, near embers / edge debris / bottom rim, with the ship
+        centred and meteorites spread across the whole playfield. The
+        parallax pair is staged from here by moving w.shipX (see
+        shoot-round5.py). */
+    depth() {
+      shots.gameplay();
+      w.boss = null;
+      w.wave = 3;
+      w.heat = 45;
+      w.lives = 3;
+      w.score = 5310;
+      w.banner = null;
+      w.objective = { kind: 'red', target: 19, progress: 11, label: t('objective.red', { n: 19 }) };
+      w.shipX = 480;
+      stageMeteorites(w, [
+        { id: 'red', x: 90, y: 130, rot: 0.4 },
+        { id: 'blue', x: 200, y: 230, rot: 1.1 },
+        { id: 'gold', x: 320, y: 110, rot: 0.2 },
+        { id: 'gray', x: 430, y: 200, rot: 0.9 },
+        { id: 'red', x: 540, y: 150, rot: 0.7 },
+        { id: 'green', x: 650, y: 260, rot: 0.5 },
+        { id: 'blue', x: 760, y: 120, rot: 0.6 },
+        { id: 'purple', x: 870, y: 210, rot: 1.0 },
+      ]);
+      stagePowerups(w, [{ id: 'shield', x: 590, y: 90 }]);
+      return 'depth';
+    },
+
     /** Names of every staged scene, for screenshot scripts. */
     list() {
-      return ['title', 'gameplay', 'serpent', 'flare', 'bestiary', 'gameover', 'draft', 'forge', 'danger', 'lifelost', 'critical', 'closecall', 'gameoverhooks', 'escalation', 'countdown', 'shower', 'surge', 'splitter', 'barrage', 'formbase', 'formmid', 'formfull', 'dense'];
+      return ['title', 'gameplay', 'serpent', 'flare', 'bestiary', 'gameover', 'draft', 'forge', 'danger', 'lifelost', 'critical', 'closecall', 'gameoverhooks', 'escalation', 'countdown', 'shower', 'surge', 'splitter', 'barrage', 'formbase', 'formmid', 'formfull', 'dense', 'depth'];
     },
   };
 

@@ -42,7 +42,9 @@
   function loadSavedLang() {
     var saved = null;
     try { saved = localStorage.getItem('sunsprout-lang-v2'); } catch (e) {}
-    if (saved && STRINGS[saved]) cur = saved; else cur = detectBrowserLang();
+    // Default is English; browser-locale auto-detection no longer overrides it.
+    // A saved choice (set via 🌐 button / L key / ?lang=) still wins.
+    if (saved && STRINGS[saved]) cur = saved; else cur = 'en';
     return cur;
   }
   function keySet(lang) { return Object.keys(STRINGS[lang] || {}); }

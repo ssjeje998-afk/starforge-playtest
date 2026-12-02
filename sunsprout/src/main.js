@@ -660,6 +660,9 @@
       });
       this.input.keyboard.on('keydown', function (event) {
         var code = event.code;
+        // language switch is global (same as the 🌐 buttons): works on the
+        // title screen, during play, and with a modal open
+        if (code === 'KeyL') { I.nextLang(); self.applyLanguage(); return; }
         // the open modal owns the keyboard: dismiss keys only
         if (self.modal) {
           if (self.modal === 'summary' && (code === 'KeyE' || code === 'Enter' || code === 'Space' || code === 'Escape')) {
@@ -676,7 +679,6 @@
         if (self.phase !== 'playing') return;
         if (code === 'KeyE') self.endDayFlow();
         else if (code === 'KeyP' || code === 'Escape') self.showPause();
-        else if (code === 'KeyL') { I.nextLang(); self.applyLanguage(); }
         else if (code === 'KeyM') self.toggleSound();
         else if (code === 'Digit1') self.setTool('plant');
         else if (code === 'Digit2') self.setTool('water');

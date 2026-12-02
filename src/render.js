@@ -5,7 +5,7 @@
 
 import { CONFIG, DIFFICULTY, METEOR_TYPES, METEOR_ORDER, POWERUP_TYPES, BOONS, SYNERGIES, SHIPS } from './config.js';
 import { mulberry32 } from './random.js';
-import { redsUntilMeltdown, wouldSynergizeFor, slagTier, slagThreatLabel } from './world.js';
+import { redsUntilMeltdown, wouldSynergizeFor, slagTier, slagThreatLabel, shipFormParts, previewFormParts } from './world.js';
 import { sprites, spriteReady } from './sprites.js';
 import { t, colorName, boonName, boonBlurb, synergyName, powerupName, powerupBlurb } from './i18n.js';
 
@@ -264,6 +264,342 @@ function drawShip(ctx, w) {
     ctx.arc(x, y, 42, 0, Math.PI * 2);
     ctx.stroke();
     ctx.shadowBlur = 0;
+  }
+
+  // Round 4 — the ship's form: every owned boon wears a visible part on
+  // top of the pixel-art hull, and every forged synergy adds a
+  // whole-ship effect. All procedural canvas, so a missing sprite can
+  // never break it; the parts are drawn from the same form model the
+  // draft preview and the tests use (world.shipFormParts).
+  drawShipParts(ctx, x, y, shipFormParts(w.boons, w.synergies), w.time, shipDef);
+  ctx.restore();
+}
+
+// The procedural fallback hull path, centred on (x, y) — used for the
+// PHANTOM HULL ghost afterimages (the sprite itself is drawn faded when
+// it is available, this path is the fallback).
+function ghostHull(ctx, x, y, alpha, color) {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(x, y - 18);
+  ctx.lineTo(x + 30, y + 6);
+  ctx.lineTo(x + 18, y + 14);
+  ctx.lineTo(x - 18, y + 14);
+  ctx.lineTo(x - 30, y + 6);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+/** Draw the visible ship-form parts for a build, centred on (cx, cy) in
+    the caller's transform (the in-game call is inside the ship's tilt
+    transform; the draft preview calls it scaled). `form` is the object
+    world.shipFormParts returns. Pure drawing — never mutates state. */
+function drawShipParts(ctx, cx, cy, form, time, shipDef) {
+  if (!form) return;
+  const parts = form.parts || [];
+  const effects = form.effects || [];
+  ctx.save();
+
+  // Whole-ship glows first (behind everything else).
+  if (parts.includes('fins')) {
+    const g = ctx.createRadialGradient(cx, cy, 4, cx, cy, 56);
+    g.addColorStop(0, 'rgba(46, 200, 255, 0.22)');
+    g.addColorStop(1, 'rgba(46, 200, 255, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 56, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  if (effects.includes('frostglow')) {
+    const g = ctx.createRadialGradient(cx, cy, 4, cx, cy, 66);
+    g.addColorStop(0, 'rgba(125, 227, 255, 0.34)');
+    g.addColorStop(1, 'rgba(125, 227, 255, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 66, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // PHANTOM HULL: translucent afterimage hulls trailing to the sides.
+  if (effects.includes('ghosts')) {
+    if (spriteReady(sprites.ship)) {
+      ctx.save();
+      ctx.globalAlpha = 0.22;
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(sprites.ship, cx - 32 - 24, cy - 20, 64, 40);
+      ctx.globalAlpha = 0.13;
+      ctx.drawImage(sprites.ship, cx - 32 + 24, cy - 20, 64, 40);
+      ctx.restore();
+    } else {
+      ghostHull(ctx, cx - 24, cy, 0.22, shipDef.color);
+      ghostHull(ctx, cx + 24, cy, 0.13, shipDef.color);
+    }
+  }
+
+  // SKY REAPER: golden wing blades out to the sides.
+  if (effects.includes('blades')) {
+    ctx.fillStyle = '#ffd23c';
+    ctx.shadowColor = '#ffd23c';
+    ctx.shadowBlur = 10;
+    for (const s of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(cx + s * 28, cy - 2);
+      ctx.lineTo(cx + s * 58, cy - 8);
+      ctx.lineTo(cx + s * 52, cy + 8);
+      ctx.lineTo(cx + s * 28, cy + 8);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.shadowBlur = 0;
+  }
+
+  // WIDE NET: a wider catch scoop flaring out under the nose.
+  if (parts.includes('scoop')) {
+    ctx.strokeStyle = '#ff5fa2';
+    ctx.lineWidth = 3;
+    ctx.shadowColor = '#ff5fa2';
+    ctx.shadowBlur = 8;
+    ctx.beginPath();
+    ctx.moveTo(cx - 46, cy + 2);
+    ctx.quadraticCurveTo(cx, cy + 26, cx + 46, cy + 2);
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([4, 4]);
+    for (const dx of [-22, 0, 22]) {
+      ctx.beginPath();
+      ctx.moveTo(cx + dx, cy + 10);
+      ctx.lineTo(cx + dx * 1.4, cy + 20);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
+
+  // SWIFT SAILS: gold streamlined tail fins at the rear.
+  if (parts.includes('tailfins')) {
+    ctx.fillStyle = '#ffd23c';
+    ctx.shadowColor = '#ffd23c';
+    ctx.shadowBlur = 8;
+    for (const s of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(cx + s * 18, cy + 8);
+      ctx.lineTo(cx + s * 36, cy + 24);
+      ctx.lineTo(cx + s * 12, cy + 14);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.shadowBlur = 0;
+  }
+
+  // COOLANT PLATING: blue cooling fins on the flanks.
+  if (parts.includes('fins')) {
+    ctx.fillStyle = '#2ec8ff';
+    ctx.shadowColor = '#2ec8ff';
+    ctx.shadowBlur = 8;
+    for (const s of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(cx + s * 28, cy - 12);
+      ctx.lineTo(cx + s * 46, cy - 4);
+      ctx.lineTo(cx + s * 46, cy + 4);
+      ctx.lineTo(cx + s * 28, cy + 2);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.shadowBlur = 0;
+  }
+
+  // AEGIS PLATING: a cyan shield dome arched over the top of the hull
+  // (a dome, not the full shield ring — the ring means a shield charge
+  // is up right now, the dome means the plating is owned).
+  if (parts.includes('dome')) {
+    ctx.strokeStyle = '#7de3ff';
+    ctx.lineWidth = 3;
+    ctx.shadowColor = '#7de3ff';
+    ctx.shadowBlur = 10;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 40, Math.PI, Math.PI * 2);
+    ctx.stroke();
+    ctx.lineWidth = 2;
+    for (const s of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(cx + s * 40, cy);
+      ctx.lineTo(cx + s * 36, cy + 10);
+      ctx.stroke();
+    }
+    ctx.shadowBlur = 0;
+  }
+
+  // MAGNET HEART: a pink dashed magnet ring around the hull.
+  if (parts.includes('ring')) {
+    ctx.strokeStyle = '#ff5fa2';
+    ctx.lineWidth = 2.5;
+    ctx.shadowColor = '#ff5fa2';
+    ctx.shadowBlur = 10;
+    ctx.setLineDash([9, 7]);
+    ctx.beginPath();
+    ctx.arc(cx, cy, 48, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // Two bright arc segments slowly orbiting the ring.
+    ctx.lineWidth = 4;
+    for (const k of [0, 1]) {
+      const a0 = time * 1.1 + k * Math.PI;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 48, a0, a0 + 0.7);
+      ctx.stroke();
+    }
+    ctx.shadowBlur = 0;
+  }
+
+  // TRACTOR FIELD: a bigger outer ring + rotating pull arcs.
+  if (effects.includes('pullring')) {
+    ctx.strokeStyle = 'rgba(255, 95, 162, 0.75)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([4, 9]);
+    ctx.beginPath();
+    ctx.arc(cx, cy, 60, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#ff5fa2';
+    for (let k = 0; k < 3; k += 1) {
+      const a0 = time * 1.6 + (k * Math.PI * 2) / 3;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 60, a0, a0 + 0.55);
+      ctx.stroke();
+    }
+  }
+
+  // OVERDRIVE CORE: a pulsing purple energy core in the hull.
+  if (parts.includes('core')) {
+    const pulse = 6 + 2 * Math.sin(time * 6);
+    ctx.fillStyle = '#b44dff';
+    ctx.shadowColor = '#b44dff';
+    ctx.shadowBlur = 18;
+    ctx.beginPath();
+    ctx.arc(cx, cy - 2, pulse, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(cx, cy - 2, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // CRYO OVERDRIVE: frost sparkles drifting around the hull.
+  if (effects.includes('frostglow')) {
+    ctx.strokeStyle = '#bfefff';
+    ctx.lineWidth = 1.5;
+    const spots = [[-34, -16], [30, -20], [38, 12], [-38, 10], [0, -30]];
+    spots.forEach(([dx, dy], i) => {
+      const a = 0.5 + 0.4 * Math.sin(time * 3 + i * 1.7);
+      ctx.globalAlpha = a;
+      const px = cx + dx;
+      const py = cy + dy + Math.sin(time * 2 + i) * 2;
+      ctx.beginPath();
+      ctx.moveTo(px - 3, py);
+      ctx.lineTo(px + 3, py);
+      ctx.moveTo(px, py - 3);
+      ctx.lineTo(px, py + 3);
+      ctx.stroke();
+    });
+    ctx.globalAlpha = 1;
+  }
+  ctx.restore();
+}
+
+/** Draw the ship as it would look with a given build, centred on
+    (cx, cy) at `scale` — the draft-card preview. Hull sprite (or the
+    procedural fallback) plus the same form parts the in-game ship wears,
+    so the card shows the ship's future form, not just words. */
+function drawShipForm(ctx, cx, cy, scale, shipDef, form, time) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(scale, scale);
+  // Soft pad glow so the form reads against the dark card.
+  const g = ctx.createRadialGradient(0, 0, 4, 0, 0, 52);
+  g.addColorStop(0, 'rgba(255, 122, 46, 0.20)');
+  g.addColorStop(1, 'rgba(255, 122, 46, 0)');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(0, 0, 52, 0, Math.PI * 2);
+  ctx.fill();
+  if (spriteReady(sprites.ship)) {
+    ctx.shadowColor = shipDef.color;
+    ctx.shadowBlur = 14;
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(sprites.ship, -32, -20, 64, 40);
+    ctx.shadowBlur = 0;
+  } else {
+    ctx.shadowColor = shipDef.color;
+    ctx.shadowBlur = 14;
+    const hull = ctx.createLinearGradient(0, -16, 0, 14);
+    hull.addColorStop(0, shipDef.flame);
+    hull.addColorStop(0.5, shipDef.color);
+    hull.addColorStop(1, '#5a1400');
+    ctx.fillStyle = hull;
+    ctx.beginPath();
+    ctx.moveTo(0, -18);
+    ctx.lineTo(30, 6);
+    ctx.lineTo(18, 14);
+    ctx.lineTo(-18, 14);
+    ctx.lineTo(-30, 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#bfefff';
+    ctx.beginPath();
+    ctx.ellipse(0, -2, 7, 9, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  drawShipParts(ctx, 0, 0, form, time, shipDef);
+  ctx.restore();
+}
+
+/** Icon for a repeatable draft card (no ship form to preview): a scrap
+    cache is a stack of coins on a crate, a hull patch is a repair cross.
+    Procedural, centred on (cx, cy). */
+function drawDraftIcon(ctx, cx, cy, id) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  if (id === 'scrap') {
+    ctx.fillStyle = '#5a5148';
+    ctx.strokeStyle = '#9aa3ad';
+    ctx.lineWidth = 2;
+    ctx.fillRect(-20, -6, 40, 26);
+    ctx.strokeRect(-20, -6, 40, 26);
+    ctx.beginPath();
+    ctx.moveTo(-20, 7);
+    ctx.lineTo(20, 7);
+    ctx.stroke();
+    ctx.fillStyle = '#ffd23c';
+    ctx.shadowColor = '#ffd23c';
+    ctx.shadowBlur = 8;
+    for (const [dx, dy] of [[-10, -14], [8, -16], [0, -24]]) {
+      ctx.beginPath();
+      ctx.arc(dx, dy, 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#a86f00';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+    ctx.shadowBlur = 0;
+  } else {
+    // repair: a green repair cross in a ring.
+    ctx.strokeStyle = '#3dff7a';
+    ctx.lineWidth = 3;
+    ctx.shadowColor = '#3dff7a';
+    ctx.shadowBlur = 10;
+    ctx.beginPath();
+    ctx.arc(0, 0, 24, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#3dff7a';
+    ctx.fillRect(-4, -14, 8, 28);
+    ctx.fillRect(-14, -4, 28, 8);
   }
   ctx.restore();
 }
@@ -1059,9 +1395,14 @@ function drawBanner(ctx, w) {
 }
 
 // ---- between-wave draft ----------------------------------------------------
-
+// Round 4: cards are taller so each one can show the ship's future form
+// on top (a picture of what the ship becomes with that upgrade), with
+// the name and blurb below. The preview area is 100px tall because the
+// form's rings reach radius 60 (tractor pull-ring) around the ship
+// centre — the name sits below the rings, never under them. Card bottom
+// (218 + 232 = 450) stays well above the furnace top (548).
 const DRAFT_CARD_W = 260;
-const DRAFT_CARD_H = 168;
+const DRAFT_CARD_H = 232;
 const DRAFT_CARD_Y = 218;
 const DRAFT_CARD_GAP = 18;
 
@@ -1118,11 +1459,28 @@ function drawDraft(ctx, w) {
     ctx.lineWidth = 2.5;
     roundRect(ctx, r.x, r.y, r.w, r.h, 12);
     ctx.stroke();
+    // Round 4 — the ship's future form, on top of the card: the preview
+    // shows the build WITH this boon (owned boons + candidate, plus the
+    // synergy it would forge), so the upgrade's purpose reads at a
+    // glance. Repeatables get a fitting icon instead of a ship.
+    const shipDef = SHIPS[w.ship] || SHIPS.ember;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.045)';
+    roundRect(ctx, r.x + 10, r.y + 8, r.w - 20, 100, 8);
+    ctx.fill();
+    if (def.repeatable) {
+      drawDraftIcon(ctx, r.x + r.w / 2, r.y + 58, id);
+    } else {
+      const form = previewFormParts(w.boons, w.synergies, id);
+      drawShipForm(ctx, r.x + r.w / 2, r.y + 56, 1.0, shipDef, form, w.time);
+    }
+    // Key hint, top-left corner of the card.
     ctx.fillStyle = def.color;
-    ctx.font = 'bold 15px monospace';
-    ctx.fillText(`[${i + 1}]`, r.x + r.w / 2, r.y + 26);
+    ctx.font = 'bold 13px monospace';
+    ctx.textAlign = 'left';
+    ctx.fillText(`[${i + 1}]`, r.x + 14, r.y + 18);
+    ctx.textAlign = 'center';
     fitFont(ctx, boonName(id), 17, 'bold', r.w - 28);
-    ctx.fillText(boonName(id), r.x + r.w / 2, r.y + 56);
+    ctx.fillText(boonName(id), r.x + r.w / 2, r.y + 126);
     // Blurb: translated text runs longer — shrink to 12px if it wraps
     // past 3 lines, and truncate (with …) so it never collides with the
     // synergy tag at the bottom of the card.
@@ -1144,7 +1502,7 @@ function drawDraft(ctx, w) {
       blurbLines[maxBlurbLines - 1] = blurbLines[maxBlurbLines - 1].replace(/\s*\S*$/, '…');
     }
     ctx.font = `${blurbSize}px monospace`;
-    blurbLines.forEach((l, li) => ctx.fillText(l, r.x + r.w / 2, r.y + 94 + li * blurbH));
+    blurbLines.forEach((l, li) => ctx.fillText(l, r.x + r.w / 2, r.y + 150 + li * blurbH));
     // If picking this boon completes a synergy, say so on the card.
     if (synId && SYNERGIES[synId]) {
       ctx.fillStyle = SYNERGIES[synId].color;

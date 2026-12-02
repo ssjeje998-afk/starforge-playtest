@@ -489,9 +489,117 @@ export function installShots(api, hooks) {
       return 'barrage';
     },
 
+    /** Round 4 — the ship at base form (no boons): plain hull, no parts,
+        a light field. The "before" shot for the form evolution. */
+    formbase() {
+      shots.gameplay();
+      w.boss = null;
+      w.wave = 2;
+      w.heat = 40;
+      w.score = 1200;
+      w.boons = {};
+      w.synergies = {};
+      w.banner = null;
+      w.objective = { kind: 'red', target: 14, progress: 3, label: t('objective.red', { n: 14 }) };
+      w.shipX = 480;
+      stageMeteorites(w, [
+        { id: 'red', x: 220, y: 150, rot: 0.4 },
+        { id: 'blue', x: 360, y: 240, rot: 1.1 },
+        { id: 'gray', x: 640, y: 190, rot: 0.9 },
+        { id: 'gold', x: 760, y: 120, rot: 0.2 },
+      ]);
+      stagePowerups(w, []);
+      return 'formbase';
+    },
+
+    /** Round 4 — the ship at tier 2 (3 boons: MAGNET HEART ring, COOLANT
+        fins + glow, SWIFT SAILS tail fins), no synergy yet. */
+    formmid() {
+      shots.gameplay();
+      w.boss = null;
+      w.wave = 4;
+      w.heat = 52;
+      w.score = 5400;
+      w.boons = { magnet: true, cool: true, swift: true };
+      w.synergies = {};
+      w.banner = null;
+      w.objective = { kind: 'red', target: 17, progress: 9, label: t('objective.red', { n: 17 }) };
+      w.shipX = 480;
+      stageMeteorites(w, [
+        { id: 'red', x: 200, y: 140, rot: 0.4 },
+        { id: 'blue', x: 340, y: 230, rot: 1.1 },
+        { id: 'gray', x: 620, y: 200, rot: 0.9 },
+        { id: 'gold', x: 760, y: 130, rot: 0.2 },
+        { id: 'green', x: 120, y: 260, rot: 0.5 },
+      ]);
+      stagePowerups(w, []);
+      return 'formmid';
+    },
+
+    /** Round 4 — the ship at full build (all 6 boons, all 4 synergies):
+        scoop + fins + tail fins + magnet ring + core + dome, plus the
+        tractor pull-ring, cryo frost glow, phantom ghosts and reaper
+        blades. The "after" shot. */
+    formfull() {
+      shots.gameplay();
+      w.boss = null;
+      w.wave = 9;
+      w.heat = 58;
+      w.score = 14800;
+      w.boons = { wide: true, cool: true, swift: true, magnet: true, overdrive: true, aegis: true };
+      w.synergies = { tractor: true, cryo: true, phantom: true, reaper: true };
+      w.catchDx = 84;
+      w.banner = null;
+      w.objective = { kind: 'red', target: 22, progress: 12, label: t('objective.red', { n: 22 }) };
+      w.shipX = 480;
+      stageMeteorites(w, [
+        { id: 'red', x: 200, y: 140, rot: 0.4 },
+        { id: 'blue', x: 340, y: 230, rot: 1.1 },
+        { id: 'gray', x: 620, y: 200, rot: 0.9 },
+        { id: 'gold', x: 760, y: 130, rot: 0.2 },
+        { id: 'green', x: 120, y: 260, rot: 0.5 },
+        { id: 'red', x: 880, y: 180, rot: 0.7 },
+      ]);
+      stagePowerups(w, []);
+      return 'formfull';
+    },
+
+    /** Round 4 — the denser sky at wave 8: more reds/blues/golds and
+        four slag on screen at once (the raised gray cap), a blue in the
+        mix so cooling stays possible. */
+    dense() {
+      shots.gameplay();
+      w.boss = null;
+      w.wave = 8;
+      w.heat = 55;
+      w.lives = 3;
+      w.score = 11200;
+      w.banner = null;
+      w.objective = { kind: 'red', target: 20, progress: 10, label: t('objective.red', { n: 20 }) };
+      w.shipX = 480;
+      stageMeteorites(w, [
+        { id: 'red', x: 90, y: 90, rot: 0.4 },
+        { id: 'blue', x: 180, y: 200, rot: 1.1 },
+        { id: 'gray', x: 270, y: 120, rot: 0.9 },
+        { id: 'red', x: 350, y: 70, rot: 0.7 },
+        { id: 'gold', x: 430, y: 170, rot: 0.2 },
+        { id: 'red', x: 520, y: 100, rot: 0.5 },
+        { id: 'gray', x: 600, y: 210, rot: 0.3 },
+        { id: 'blue', x: 680, y: 90, rot: 0.6 },
+        { id: 'gray', x: 760, y: 160, rot: 0.8 },
+        { id: 'red', x: 830, y: 230, rot: 0.4 },
+        { id: 'green', x: 900, y: 110, rot: 0.5 },
+        { id: 'gray', x: 150, y: 300, rot: 0.2 },
+        { id: 'red', x: 720, y: 290, rot: 0.9 },
+        { id: 'blue', x: 480, y: 260, rot: 1.0 },
+      ]);
+      stagePowerups(w, []);
+      return 'dense';
+    },
+
     /** Names of every staged scene, for screenshot scripts. */
     list() {
-      return ['title', 'gameplay', 'serpent', 'flare', 'bestiary', 'gameover', 'draft', 'forge', 'danger', 'lifelost', 'critical', 'closecall', 'gameoverhooks', 'escalation', 'countdown', 'shower', 'surge', 'splitter', 'barrage'];
+      return ['title', 'gameplay', 'serpent', 'flare', 'bestiary', 'gameover', 'draft', 'forge', 'danger', 'lifelost', 'critical', 'closecall', 'gameoverhooks', 'escalation', 'countdown', 'shower', 'surge', 'splitter', 'barrage', 'formbase', 'formmid', 'formfull', 'dense'];
     },
   };
 

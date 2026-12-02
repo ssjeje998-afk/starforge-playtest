@@ -240,6 +240,84 @@ export function wouldSynergizeFor(boons, synergies, id) {
   return null;
 }
 
+// ---- ship form evolution (round 4) --------------------------------------
+// The ship's LOOK grows with its build: every owned boon adds a visible
+// part on top of the pixel-art hull, and every forged synergy adds a
+// whole-ship effect. This is pure data (boons/synergies in, parts out)
+// so the renderer and the headless tests share one definition of the
+// form — the draft preview, the in-game ship and the tests can never
+// drift apart.
+//
+// Tiers: 0 = base hull, 1 = lightly upgraded (1-2 boons), 2 = heavily
+// upgraded (3-4 boons), 3 = full build (5-6 boons). A forged synergy
+// lifts the form one visual step further (its effect is drawn on top).
+export const FORM_PARTS = {
+  wide: 'scoop', // wider catch scoop flaring out under the nose
+  cool: 'fins', // blue cooling fins on the flanks + cool glow
+  swift: 'tailfins', // gold streamlined tail fins at the rear
+  magnet: 'ring', // pink dashed magnet ring around the hull
+  overdrive: 'core', // pulsing purple energy core in the hull
+  aegis: 'dome', // cyan shield dome arched over the top
+};
+
+export const FORM_EFFECTS = {
+  tractor: 'pullring', // bigger ring + rotating pull arcs
+  cryo: 'frostglow', // whole-ship blue glow + frost sparkles
+  phantom: 'ghosts', // translucent afterimage hulls trailing the ship
+  reaper: 'blades', // golden wing blades out to the sides
+};
+
+/** The ship's form for a given build: which parts it wears, which
+    synergy effects it shows, and which evolution tier it sits in. */
+export function shipFormParts(boons, synergies) {
+  const b = boons || {};
+  const s = synergies || {};
+  const parts = [];
+  for (const id of BOON_ORDER) {
+    if (b[id]) parts.push(FORM_PARTS[id]);
+  }
+  const effects = [];
+  for (const id of SYNERGY_ORDER) {
+    if (s[id]) effects.push(FORM_EFFECTS[id]);
+  }
+  const count = parts.length;
+  const tier = count === 0 ? 0 : count <= 2 ? 1 : count <= 4 ? 2 : 3;
+  return { parts, effects, count, tier, synergyCount: effects.length };
+}
+
+/** The form a draft card previews: the build as it would look WITH the
+    candidate boon taken (owned boons + candidate, plus the synergy the
+    pick would forge, if any). */
+export function previewFormParts(boons, synergies, candidateId) {
+  const owned = { ...(boons || {}), [candidateId]: true };
+  const forged = { ...(synergies || {}) };
+  const synId = wouldSynergizeFor(boons, synergies, candidateId);
+  if (synId) forged[synId] = true;
+  const form = shipFormParts(owned, forged);
+  return { ...form, wouldForge: synId };
+}
+
+/** Pick a spawn x that stays clear of the given existing xs (best
+    effort: after `tries` re-rolls the last pick is kept, so the caller
+    never blocks). Pure so the spread rule is unit-testable. */
+export function pickSeparatedX(nextRand, existingXs, minDx, tries = 6) {
+  let x = nextRand();
+  for (let i = 0; i < tries; i += 1) {
+    if (!existingXs.some((ex) => Math.abs(ex - x) < minDx)) break;
+    x = nextRand();
+  }
+  return x;
+}
+
+/** Seconds between spawns at a wave (before the difficulty multiplier).
+    Pure so the density curve is unit-testable. */
+export function spawnIntervalFor(wave, spawnMult = 1) {
+  return Math.max(
+    CONFIG.SPAWN_MIN_INTERVAL,
+    CONFIG.SPAWN_BASE_INTERVAL - (wave - 1) * CONFIG.SPAWN_PER_WAVE,
+  ) * spawnMult;
+}
+
 export function createWorld(seed) {
   let { state: world, rng } = freshState(seed);
 
@@ -300,9 +378,22 @@ export function createWorld(seed) {
     // pieces go?
     const split = id === 'red' && world.wave >= CONFIG.SPLITTER_MIN_WAVE
       && rng.float() < CONFIG.SPLITTER_CHANCE;
+    // Round 4 — slag spreads out: a new gray re-rolls its x until it is
+    // clear of the grays still near the top, so slag never stacks into
+    // a wall. (Best effort; the on-screen cap is the hard guarantee.)
+    let spawnX = rng.range(30, CONFIG.WIDTH - 30);
+    if (id === 'gray') {
+      const nearTop = world.meteorites
+        .filter((m) => m.id === 'gray' && m.y < CONFIG.GRAY_SPAWN_BAND_Y)
+        .map((m) => m.x);
+      spawnX = pickSeparatedX(
+        () => rng.range(30, CONFIG.WIDTH - 30),
+        nearTop, CONFIG.GRAY_SPAWN_MIN_DX,
+      );
+    }
     if (id === 'blue') world.timeSinceBlue = 0;
     world.meteorites.push({
-      id, x: rng.range(30, CONFIG.WIDTH - 30), y: -24,
+      id, x: spawnX, y: -24,
       vy: speed * (id === 'gray' ? slagSpeedMult(world.wave) : 1)
         * (heavy ? CONFIG.HEAVY_SLAG_SPEED : 1),
       r: heavy ? CONFIG.HEAVY_SLAG_RADIUS
@@ -1288,10 +1379,7 @@ export function createWorld(seed) {
       spawnMeteorite();
       const interval = (world.crisis && world.crisis.kind === 'shower')
         ? CONFIG.SHOWER_INTERVAL
-        : Math.max(
-          CONFIG.SPAWN_MIN_INTERVAL,
-          CONFIG.SPAWN_BASE_INTERVAL - (world.wave - 1) * CONFIG.SPAWN_PER_WAVE,
-        ) * diff().spawn;
+        : spawnIntervalFor(world.wave, diff().spawn);
       world.spawnTimer = interval * rng.range(0.75, 1.25);
     }
     // Fairness floor: when the core is hot and no blue has shown up for

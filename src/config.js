@@ -51,9 +51,9 @@ export const CONFIG = {
   FALL_BASE_SPEED: 95, // px/s at wave 1
   FALL_PER_WAVE: 14, // extra px/s per wave
   FALL_VARIANCE: 55, // per-meteorite speed jitter (seeded RNG)
-  SPAWN_BASE_INTERVAL: 1.05, // seconds between spawns at wave 1
-  SPAWN_MIN_INTERVAL: 0.34,
-  SPAWN_PER_WAVE: 0.055, // interval shrink per wave
+  SPAWN_BASE_INTERVAL: 0.82, // seconds between spawns at wave 1 (round 4: busier sky)
+  SPAWN_MIN_INTERVAL: 0.26,
+  SPAWN_PER_WAVE: 0.06, // interval shrink per wave
   METEOR_RADIUS: 17,
 
   // Solar flares: warning, then faster falls and hotter reds.
@@ -160,23 +160,31 @@ export const CONFIG = {
   SLAG_PENALTY_TIER3_BASE: 500, // tier-3 penalty at wave 10
   HEAVY_SLAG_RADIUS: 26, // heavy slag is much bigger (normal: 17)
   HEAVY_SLAG_SPEED: 0.85, // ...but falls slower: big, obvious, dodgeable
-  HEAVY_CHANCE_BASE: 0.2, // share of gray spawns that are heavy at wave 10
+  HEAVY_CHANCE_BASE: 0.25, // share of gray spawns that are heavy at wave 10
   HEAVY_CHANCE_PER_WAVE: 0.03,
-  HEAVY_CHANCE_MAX: 0.5,
+  HEAVY_CHANCE_MAX: 0.6,
   HEAVY_GRAZE_BONUS: 50, // brushing past a heavy slag pays double
-  GRAY_WEIGHT_PER_WAVE: 1.5, // gray spawn weight grows with the wave
-  GRAY_WEIGHT_MAX: 32,
+  GRAY_WEIGHT_PER_WAVE: 2.2, // gray spawn weight grows with the wave (round 4: more slag)
+  GRAY_WEIGHT_MAX: 40,
   SLAG_SPEED_PER_WAVE: 0.015, // slag fall-speed multiplier per wave
   SLAG_SPEED_MAX: 1.3,
 
-  // Fairness floor (round 3d): difficulty climbs, but there is ALWAYS a
-  // way out. Slag is capped in number and speed so a gap always exists
-  // and the player always has reaction time; a blue is always coming
-  // when the core runs hot.
-  GRAY_MAX_ON_SCREEN_BASE: 2, // concurrent gray slag cap at wave 1
-  GRAY_MAX_ON_SCREEN_PER_WAVE: 8, // +1 to the cap every 8 waves
-  GRAY_MAX_ON_SCREEN_MAX: 4,
+  // Fairness floor (round 3d, kept in round 4): difficulty climbs, but
+  // there is ALWAYS a way out. Slag is capped in number and speed so a
+  // gap always exists and the player always has reaction time; a blue is
+  // always coming when the core runs hot. Round 4 raises the caps for
+  // more pressure, but the caps stay low enough that six slag (at most
+  // 6 x 52px wide) can never cover the 960px furnace — a >=160px dodge
+  // gap always exists somewhere.
+  GRAY_MAX_ON_SCREEN_BASE: 3, // concurrent gray slag cap at wave 1
+  GRAY_MAX_ON_SCREEN_PER_WAVE: 6, // +1 to the cap every 6 waves
+  GRAY_MAX_ON_SCREEN_MAX: 6,
   GRAY_MAX_VY: 560, // gray can never fall faster than this (0.93s to react)
+  GRAY_SPAWN_MIN_DX: 120, // a new gray re-rolls its x until it is this far
+  // from any other gray still near the top — slag spreads out instead of
+  // stacking into a wall (best effort: after 6 tries the spawn is kept,
+  // the on-screen cap above still guarantees a gap).
+  GRAY_SPAWN_BAND_Y: 200, // ...only grays above this height count for the spread
   BLUE_FLOOR_DELAY: 6, // seconds without a blue before one is forced in
   BLUE_FLOOR_HEAT: 40, // ...only when the core is at least this hot
   BLUE_FLOOR_RANGE: 160, // forced blue spawns within this of the ship

@@ -11,7 +11,9 @@ import { t, colorName, boonName, boonBlurb, synergyName, powerupName, powerupBlu
 import {
   LAYERS, layerOffset, wrapX, wrapCopies, hexRgb,
   FAR_NEBULA, MID_ROCKS, MID_MOTES, NEAR_DEBRIS, NEAR_EMBERS,
-  NEAR_EMBER_MAX_ALPHA, RIM_SEGMENT, rimTeeth, debrisBox,
+  emberState,
+  FURNACE_FLAME_COUNT, furnaceFlameHeight,
+  RIM_SEGMENT, rimTeeth, debrisBox,
 } from './layers.js';
 
 /** '#rrggbb' + alpha -> 'rgba(r,g,b,a)'. */
@@ -24,14 +26,19 @@ function hexA(hex, a) {
 let prevShipX = CONFIG.WIDTH / 2;
 
 // Fixed star field (visual only, seeded once so it never flickers).
+// Round 6: more stars (90 -> 130), slightly bigger, brighter, and every
+// 9th star is a bright one — the far sky must read, while staying dimmer
+// and cooler than the mid/near layers.
 const starRand = mulberry32(1337);
 const STARS = [];
-for (let i = 0; i < 90; i++) {
+for (let i = 0; i < 130; i++) {
+  const bright = i % 9 === 0;
   STARS.push({
     x: starRand() * CONFIG.WIDTH,
     y: starRand() * (CONFIG.HEIGHT - 140),
-    r: 0.5 + starRand() * 1.6,
+    r: bright ? 2.2 + starRand() * 0.8 : 0.6 + starRand() * 1.6,
     tw: starRand() * Math.PI * 2,
+    bright,
   });
 }
 
@@ -70,8 +77,9 @@ function drawBackground(ctx, w) {
 
 // Round 5 — FAR layer: distant stars, faint nebula, dim furnace haze.
 // Slowest parallax (0.10), lightest/bluest/lowest-contrast, smallest
-// detail: the stars are tiny and cool-tinted, the nebula is huge and
-// barely there, and nothing here glows.
+// detail. Round 6 raised the visibility (saturated nebula, brighter and
+// more numerous stars) so the far layer reads at a glance — still dimmer
+// and cooler than mid/near, just no longer invisible.
 function drawFarLayer(ctx, w) {
   const off = layerOffset(w.shipX, LAYERS.far.parallax);
   for (const n of FAR_NEBULA) {
@@ -86,28 +94,32 @@ function drawFarLayer(ctx, w) {
   }
   for (const s of STARS) {
     const wx = wrapX(s.x - off, CONFIG.WIDTH);
-    const a = (0.3 + 0.25 * Math.sin(w.time * 1.1 + s.tw)) * LAYERS.far.alpha;
-    ctx.globalAlpha = Math.max(0.05, a);
+    const a = (0.5 + 0.3 * Math.sin(w.time * 1.1 + s.tw)) * LAYERS.far.alpha
+      * (s.bright ? 1.3 : 1);
+    ctx.globalAlpha = Math.max(0.05, Math.min(1, a));
     ctx.fillStyle = LAYERS.far.tint;
     ctx.beginPath();
     ctx.arc(wx, s.y, s.r, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.globalAlpha = 1;
-  // Distant furnace haze: a faint warm band just above the furnace mouth,
+  // Distant furnace haze: a warm band just above the furnace mouth,
   // desaturated to a whisper so the far layer stays cool.
   const haze = ctx.createLinearGradient(0, 470, 0, 548);
   haze.addColorStop(0, 'rgba(255, 110, 30, 0)');
-  haze.addColorStop(1, 'rgba(255, 110, 30, 0.07)');
+  haze.addColorStop(1, 'rgba(255, 110, 30, 0.12)');
   ctx.fillStyle = haze;
   ctx.fillRect(0, 470, CONFIG.WIDTH, 78);
 }
 
 // Round 5 — MID layer: floating rocks and slow dust motes. Medium
-// parallax (0.35), muted contrast: dark silhouettes with only a faint
-// warm rim on the furnace-facing side, so they never read as meteorites
-// (no glow, no glyph, no bright colour). The gameplay layer (ship +
-// meteorites) lives at this depth, in front of the rocks.
+// parallax (0.35), muted contrast. Round 6 redrew the rocks as real
+// rocks: an irregular silhouette with a lit gradient (dark cool top,
+// warm furnace-lit underside), a strong warm rim on the furnace-facing
+// bottom edge, a soft glow spilling under the rock, and crater pits with
+// lit lower rims — so they read as solid objects in the mid layer, never
+// as smudges. Still no glow bright enough, no glyph, and no bright
+// colour that could be mistaken for a meteorite.
 function drawMidLayer(ctx, w) {
   const off = layerOffset(w.shipX, LAYERS.mid.parallax);
   for (const r of MID_ROCKS) {
@@ -115,7 +127,19 @@ function drawMidLayer(ctx, w) {
     for (const x of wrapCopies(wx, r.r)) {
       ctx.save();
       ctx.globalAlpha = LAYERS.mid.alpha;
-      ctx.fillStyle = '#221828';
+      // Warm under-glow: furnace light bouncing off the rock's underside.
+      const under = ctx.createRadialGradient(
+        x, r.y + r.r * 0.9, r.r * 0.2, x, r.y + r.r * 0.9, r.r * 1.5);
+      under.addColorStop(0, 'rgba(255, 110, 30, 0.20)');
+      under.addColorStop(1, 'rgba(255, 110, 30, 0)');
+      ctx.fillStyle = under;
+      ctx.fillRect(x - r.r * 1.6, r.y - r.r * 0.6, r.r * 3.2, r.r * 2.6);
+      // Body: vertical gradient, dark cool top to warm lit bottom.
+      const body = ctx.createLinearGradient(0, r.y - r.r, 0, r.y + r.r);
+      body.addColorStop(0, '#241a2e');
+      body.addColorStop(0.55, '#33202a');
+      body.addColorStop(1, '#54301c');
+      ctx.fillStyle = body;
       ctx.beginPath();
       for (let k = 0; k < 7; k++) {
         const a = (k / 7) * Math.PI * 2 + r.rot;
@@ -127,9 +151,37 @@ function drawMidLayer(ctx, w) {
       }
       ctx.closePath();
       ctx.fill();
-      // Faint warm rim on the bottom edge, facing the furnace.
-      ctx.strokeStyle = 'rgba(255, 122, 46, 0.22)';
-      ctx.lineWidth = 2;
+      // Craters: dark pits with a warm lit lower rim, so each pit reads
+      // as a dent in a solid surface instead of a stain.
+      for (const c of r.craters) {
+        const cx = x + c.dx * r.r;
+        const cy = r.y + c.dy * r.r;
+        const cr = c.r * r.r;
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+        ctx.beginPath();
+        ctx.arc(cx, cy, cr, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255, 150, 60, 0.55)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(cx, cy, cr, Math.PI * 0.15, Math.PI * 0.85);
+        ctx.stroke();
+      }
+      // Faint cool rim on the top edge (sky light), strong warm rim on
+      // the bottom edge (the furnace below). The bottom rim is what makes
+      // the rock read as a solid object lit from below.
+      ctx.strokeStyle = 'rgba(160, 180, 220, 0.28)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(x, r.y, r.r * 0.9, Math.PI * 1.15, Math.PI * 1.85);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(255, 140, 50, 0.85)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(x, r.y, r.r * 0.9, Math.PI * 0.1, Math.PI * 0.9);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(255, 122, 46, 0.25)';
+      ctx.lineWidth = 7;
       ctx.beginPath();
       ctx.arc(x, r.y, r.r * 0.9, Math.PI * 0.15, Math.PI * 0.85);
       ctx.stroke();
@@ -156,29 +208,39 @@ function drawMidLayer(ctx, w) {
 // entities but BEFORE the HUD, and confined to the occlusion bounds in
 // layers.js, so it never covers the ship, a meteorite glyph, or HUD text.
 function drawNearLayer(ctx, w) {
-  const off = layerOffset(w.shipX, LAYERS.near.parallax);
-  // Foreground embers: large, bright, fast-rising motes. Tiny (r <= 4)
-  // and semi-transparent, so they read as dust in front of the lens,
-  // never as something covering the playfield.
+  // Foreground embers: large, bright, fast-rising motes with a short
+  // trail and a glowing core — unmistakably in front of the lens and
+  // moving faster than the far stars. Round 6 made them bigger (r 4-7),
+  // brighter, warmer, and gave each one a visible trail whose length
+  // grows with its speed, so the motion itself reads. Still
+  // semi-transparent (alpha <= 0.85), so they never cover a glyph.
   for (const e of NEAR_EMBERS) {
-    const rise = (w.time * e.speed + e.phase) % 560;
-    const y = 580 - rise;
-    const wx = wrapX(e.baseX - off, CONFIG.WIDTH);
-    const a = Math.min(
-      NEAR_EMBER_MAX_ALPHA,
-      (0.5 + 0.35 * Math.abs(Math.sin(w.time * 2 + e.phase))) * (1 - rise / 620),
-    );
-    ctx.globalAlpha = Math.max(0, a);
-    ctx.fillStyle = e.warm ? '#ffd23c' : '#ff7a2e';
-    ctx.shadowColor = '#ff7a2e';
-    ctx.shadowBlur = 8;
-    for (const x of wrapCopies(wx, e.r)) {
+    const st = emberState(e, w.time, w.shipX);
+    for (const x of wrapCopies(st.x, st.r + st.trail)) {
+      // Trail: a short streak below the ember (it rises, so the tail
+      // trails downward), thin and low-alpha.
+      ctx.globalAlpha = Math.max(0, st.alpha * 0.35);
+      ctx.strokeStyle = e.warm ? '#ffd23c' : '#ff7a2e';
+      ctx.lineWidth = 2.5;
       ctx.beginPath();
-      ctx.arc(x, y, e.r, 0, Math.PI * 2);
+      ctx.moveTo(x, st.y + st.trail);
+      ctx.lineTo(x, st.y + st.r * 0.4);
+      ctx.stroke();
+      // Head: a glowing ember with a hot white-yellow core.
+      ctx.globalAlpha = st.alpha;
+      ctx.fillStyle = e.warm ? '#ffd23c' : '#ff7a2e';
+      ctx.shadowColor = '#ff7a2e';
+      ctx.shadowBlur = 12;
+      ctx.beginPath();
+      ctx.arc(x, st.y, st.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = 'rgba(255, 246, 200, 0.9)';
+      ctx.beginPath();
+      ctx.arc(x, st.y, st.r * 0.45, 0, Math.PI * 2);
       ctx.fill();
     }
   }
-  ctx.shadowBlur = 0;
   ctx.globalAlpha = 1;
   // Edge debris: warm dark-brown chunks with a hot rim, drifting down
   // the furnace frame strips. The strips are the frame, so the chunks
@@ -256,6 +318,15 @@ function drawFurnace(ctx, w, ui) {
   ctx.fillStyle = glow;
   ctx.fillRect(0, top - 220, CONFIG.WIDTH, 320);
 
+  // Heat spilling upward: a soft column of warm light rising off the
+  // mouth, so the furnace heats the air above it instead of just glowing
+  // at its own edge.
+  const spill = ctx.createLinearGradient(0, top - 190, 0, top);
+  spill.addColorStop(0, 'rgba(255, 110, 30, 0)');
+  spill.addColorStop(1, `rgba(255, 110, 30, ${0.05 + (w.heat / CONFIG.HEAT_MAX) * 0.08 + flareGlow * 0.1})`);
+  ctx.fillStyle = spill;
+  ctx.fillRect(CONFIG.WIDTH / 2 - 170, top - 190, 340, 190);
+
   // Metal base.
   const base = ctx.createLinearGradient(0, top, 0, CONFIG.HEIGHT);
   base.addColorStop(0, '#3a3f4a');
@@ -274,35 +345,168 @@ function drawFurnace(ctx, w, ui) {
   ctx.fillRect(24, top + 14, 6, CONFIG.FURNACE_HEIGHT - 14);
   ctx.fillRect(CONFIG.WIDTH - 46, top + 14, 6, CONFIG.FURNACE_HEIGHT - 14);
 
-  // The glowing furnace mouth (arched opening, centre).
+  // Round 6 — the furnace mouth, rebuilt as a real furnace: a tall
+  // arched opening (the apex rises well above the furnace body) framed
+  // by a brick arch ring with joints and a keystone, live flame tongues
+  // flickering inside, and a grate over the fire. The old flat glowing
+  // strip read as a UI progress bar; the arch + stone + fire reads as a
+  // furnace — the game's landmark.
   const mx = CONFIG.WIDTH / 2;
   const mouthW = 300;
   const mouthH = 58;
+  const mouthSideY = top + 18; // where the vertical sides meet the arch
+  const mouthApexY = top - 74; // bezier control point; the visible apex is ~top-28
+  // The mouth outline, shared by the ring stroke, the fill and the clip.
+  const mouthPath = () => {
+    ctx.beginPath();
+    ctx.moveTo(mx - mouthW / 2, top + mouthH);
+    ctx.lineTo(mx - mouthW / 2, mouthSideY);
+    ctx.quadraticCurveTo(mx, mouthApexY, mx + mouthW / 2, mouthSideY);
+    ctx.lineTo(mx + mouthW / 2, top + mouthH);
+    ctx.closePath();
+  };
+  // Point + normal on the arch curve, for the brick joints.
+  const archPt = (tt) => {
+    const u = 1 - tt;
+    const bx = u * u * (mx - mouthW / 2) + 2 * u * tt * mx + tt * tt * (mx + mouthW / 2);
+    const by = u * u * mouthSideY + 2 * u * tt * mouthApexY + tt * tt * mouthSideY;
+    const tx = 2 * u * (mouthW / 2) + 2 * tt * (mouthW / 2);
+    const ty = 2 * u * (mouthApexY - mouthSideY) + 2 * tt * (mouthSideY - mouthApexY);
+    const len = Math.hypot(tx, ty) || 1;
+    return { x: bx, y: by, nx: -ty / len, ny: tx / len };
+  };
+
+  // Brick arch ring: a thick stone stroke around the opening…
+  ctx.save();
+  ctx.shadowColor = '#ff7a2e';
+  ctx.shadowBlur = 34 + flareGlow * 40;
+  mouthPath();
+  ctx.strokeStyle = '#3d3340';
+  ctx.lineWidth = 16;
+  ctx.stroke();
+  // …brick joints across the ring (drawn before the fill, so the fill
+  // trims their inner ends to the opening's edge)…
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = '#241d28';
+  ctx.lineWidth = 2.5;
+  for (const tt of [0.14, 0.28, 0.42, 0.58, 0.72, 0.86]) {
+    const p = archPt(tt);
+    ctx.beginPath();
+    ctx.moveTo(p.x - p.nx * 9, p.y - p.ny * 9);
+    ctx.lineTo(p.x + p.nx * 9, p.y + p.ny * 9);
+    ctx.stroke();
+  }
+  // …and the glowing interior itself.
   const mouth = ctx.createRadialGradient(mx, top + mouthH, 6, mx, top + mouthH, mouthW / 2);
   mouth.addColorStop(0, '#fff3b0');
   mouth.addColorStop(0.35, '#ffb03c');
   mouth.addColorStop(0.75, '#ff5a1e');
   mouth.addColorStop(1, '#a31200');
-  ctx.save();
-  ctx.shadowColor = '#ff7a2e';
-  ctx.shadowBlur = 34 + flareGlow * 40;
   ctx.fillStyle = mouth;
-  ctx.beginPath();
-  ctx.moveTo(mx - mouthW / 2, top + mouthH);
-  ctx.lineTo(mx - mouthW / 2, top + 22);
-  ctx.quadraticCurveTo(mx, top - 16, mx + mouthW / 2, top + 22);
-  ctx.lineTo(mx + mouthW / 2, top + mouthH);
-  ctx.closePath();
+  mouthPath();
   ctx.fill();
   ctx.restore();
 
-  // Furnace bars over the mouth.
-  ctx.strokeStyle = '#1c1e24';
-  ctx.lineWidth = 5;
-  for (let i = -2; i <= 2; i++) {
+  // Dark interior at the top of the arch: the fire burns at the bottom,
+  // the top of the opening is deep shadow — depth inside the furnace.
+  ctx.save();
+  mouthPath();
+  ctx.clip();
+  const deep = ctx.createLinearGradient(0, top - 28, 0, top + 24);
+  deep.addColorStop(0, 'rgba(40, 8, 4, 0.55)');
+  deep.addColorStop(1, 'rgba(40, 8, 4, 0)');
+  ctx.fillStyle = deep;
+  ctx.fillRect(mx - mouthW / 2, top - 28, mouthW, 52);
+  ctx.restore();
+
+  // Flame tongues flickering inside the mouth (heights from layers.js,
+  // deterministic in time). Each tongue is a fat teardrop — an outer
+  // orange flame with a bright yellow core — so the mouth reads as
+  // burning fire. The tongues sit 40px apart and the grate bars run in
+  // the gaps between them, so fire and grate read as separate things
+  // instead of one picket fence.
+  const flameBaseY = top + mouthH - 2;
+  ctx.save();
+  ctx.shadowColor = '#ff7a2e';
+  ctx.shadowBlur = 14;
+  for (let i = 0; i < FURNACE_FLAME_COUNT; i++) {
+    const fx = mx - 120 + i * 40;
+    const fh = furnaceFlameHeight(i, w.time);
+    const fg = ctx.createLinearGradient(0, flameBaseY, 0, flameBaseY - fh);
+    fg.addColorStop(0, '#fff3b0');
+    fg.addColorStop(0.55, '#ffb03c');
+    fg.addColorStop(1, '#ff5a1e');
+    ctx.fillStyle = fg;
     ctx.beginPath();
-    ctx.moveTo(mx + i * 52, top + 6);
-    ctx.lineTo(mx + i * 52, top + mouthH);
+    ctx.moveTo(fx - 13, flameBaseY);
+    ctx.quadraticCurveTo(fx - 15, flameBaseY - fh * 0.6, fx, flameBaseY - fh);
+    ctx.quadraticCurveTo(fx + 15, flameBaseY - fh * 0.6, fx + 13, flameBaseY);
+    ctx.closePath();
+    ctx.fill();
+    // Hot core: a smaller, brighter teardrop inside the flame.
+    ctx.fillStyle = '#fff6c0';
+    ctx.beginPath();
+    ctx.moveTo(fx - 7, flameBaseY);
+    ctx.quadraticCurveTo(fx - 8, flameBaseY - fh * 0.4, fx, flameBaseY - fh * 0.7);
+    ctx.quadraticCurveTo(fx + 8, flameBaseY - fh * 0.4, fx + 7, flameBaseY);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // Furnace grate: thin bars in the gaps between the flame tongues.
+  ctx.strokeStyle = '#1c1e24';
+  ctx.lineWidth = 4;
+  for (let i = 0; i < FURNACE_FLAME_COUNT - 1; i++) {
+    const bx = mx - 100 + i * 40;
+    ctx.beginPath();
+    ctx.moveTo(bx, top);
+    ctx.lineTo(bx, top + mouthH);
+    ctx.stroke();
+  }
+
+  // Keystone: the wedge at the apex of the arch, straddling the ring.
+  ctx.fillStyle = '#5a4632';
+  ctx.strokeStyle = 'rgba(255, 150, 60, 0.5)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(mx - 18, top - 48);
+  ctx.lineTo(mx + 18, top - 48);
+  ctx.lineTo(mx + 10, top - 12);
+  ctx.lineTo(mx - 10, top - 12);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Glowing heat cracks in the metal base, flanking the mouth (kept in
+  // the upper band of the base, above the goal/slag text lines).
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255, 90, 20, 0.85)';
+  ctx.lineWidth = 2;
+  ctx.shadowColor = '#ff5a1e';
+  ctx.shadowBlur = 8;
+  ctx.beginPath();
+  ctx.moveTo(250, top + 8);
+  ctx.lineTo(275, top + 16);
+  ctx.lineTo(262, top + 24);
+  ctx.lineTo(290, top + 30);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(710, top + 8);
+  ctx.lineTo(685, top + 16);
+  ctx.lineTo(698, top + 24);
+  ctx.lineTo(670, top + 30);
+  ctx.stroke();
+  ctx.restore();
+
+  // Rivets along the top strip, clear of the mouth opening (x 300-660).
+  ctx.fillStyle = '#4a505e';
+  ctx.strokeStyle = '#121318';
+  ctx.lineWidth = 1;
+  for (const rx of [40, 120, 200, 280, 680, 760, 840, 920]) {
+    ctx.beginPath();
+    ctx.arc(rx, top + 2, 3, 0, Math.PI * 2);
+    ctx.fill();
     ctx.stroke();
   }
 
@@ -318,15 +522,29 @@ function drawFurnace(ctx, w, ui) {
 
   // Round 3 — the next goal and the scrap at stake, printed on the
   // furnace base where they are always visible but never in the way.
+  // Round 6 — each line gets a dark plaque behind it: the taller furnace
+  // mouth now burns bright right where the goal line crosses it, and
+  // yellow on bright orange is unreadable without a backing. The plaques
+  // sit clear of the centred name plate (x 388-572, y 610-632).
   if (ui && ui.goalText) {
     ctx.textAlign = 'left';
+    const goalStr = `🎯 ${ui.goalText}`;
+    fitFont(ctx, goalStr, 11, 'bold', 480);
+    const gw = ctx.measureText(goalStr).width;
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+    roundRect(ctx, 58, CONFIG.HEIGHT - 57, gw + 12, 17, 5);
+    ctx.fill();
     ctx.fillStyle = '#ffd23c';
-    fitFont(ctx, `🎯 ${ui.goalText}`, 11, 'bold', 480);
-    ctx.fillText(`🎯 ${ui.goalText}`, 64, CONFIG.HEIGHT - 46);
+    ctx.fillText(goalStr, 64, CONFIG.HEIGHT - 46);
     if (ui.scrapBanked !== undefined) {
-      ctx.fillStyle = '#e8eef5';
+      const scrapStr = t('hud.furnaceScrap', { n: ui.scrapBanked, m: ui.scrapSecured });
       ctx.font = '11px monospace';
-      ctx.fillText(t('hud.furnaceScrap', { n: ui.scrapBanked, m: ui.scrapSecured }), 64, CONFIG.HEIGHT - 30);
+      const sw = ctx.measureText(scrapStr).width;
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+      roundRect(ctx, 58, CONFIG.HEIGHT - 41, sw + 12, 17, 5);
+      ctx.fill();
+      ctx.fillStyle = '#e8eef5';
+      ctx.fillText(scrapStr, 64, CONFIG.HEIGHT - 30);
     }
   }
   // Round 3c — the slag punishment at this wave, on the right of the

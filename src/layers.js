@@ -25,9 +25,10 @@
 //   are ~10px half-width, so the glyph zone starts at x >= 20; the side
 //   strips end at x = 16; the bottom rim starts at y = 622 while a
 //   meteorite is removed once it passes y = 558).
-// - MOTES (near embers) drift across the whole screen, but they are tiny
-//   (radius <= 4) and semi-transparent (alpha <= 0.85): a dust mote, not
-//   a cover — a glyph or the ship always reads through them.
+// - MOTES (near embers) drift across the whole screen, but they are
+//   small (radius <= 7) and semi-transparent (alpha <= 0.85): a burning
+//   mote in front of the lens, not a cover — a glyph or the ship always
+//   reads through them. Their trails are thin low-alpha streaks.
 
 import { CONFIG } from './config.js';
 import { mulberry32 } from './random.js';
@@ -42,7 +43,7 @@ import { mulberry32 } from './random.js';
 // tint: the layer's dominant hue (farther is cooler/bluer).
 // size: the layer's detail scale (farther objects are smaller, fewer px).
 export const LAYERS = {
-  far: { parallax: 0.10, alpha: 0.45, tint: '#9db8d9', size: 0.6 },
+  far: { parallax: 0.10, alpha: 0.65, tint: '#9db8d9', size: 0.6 },
   mid: { parallax: 0.35, alpha: 0.85, tint: '#c96a2e', size: 1.0 },
   near: { parallax: 0.85, alpha: 1.0, tint: '#ff7a2e', size: 1.6 },
 };
@@ -117,34 +118,49 @@ export function rectClearOfMeteorites(r) {
 
 // ---- the layer element tables (seeded once, deterministic) -----------------
 const nebRand = mulberry32(5150);
-// FAR: 5 huge, faint, cool nebula blobs — the deep-space backdrop.
-// Desaturated blue-violet, alpha 0.10-0.14: present but never loud.
+// FAR: 5 huge, cool nebula blobs — the deep-space backdrop. Round 6
+// raised them from barely-there (alpha 0.10-0.14, washed-out colours)
+// to clearly visible (alpha 0.20-0.28, saturated blue-violet): the far
+// layer must read at a glance, while staying dimmer and cooler than the
+// mid/near layers (atmospheric perspective — far is visible, not loud).
 export const FAR_NEBULA = [];
-const NEBULA_COLORS = ['#232350', '#1d2a4a', '#2a1d40', '#1a2440', '#25204a'];
+const NEBULA_COLORS = ['#3d3d8f', '#2e4a8f', '#4a2e7a', '#243a7a', '#3d2a8a'];
 for (let i = 0; i < 5; i++) {
   FAR_NEBULA.push({
     x: nebRand() * CONFIG.WIDTH,
     y: 40 + nebRand() * 300,
     r: 120 + nebRand() * 100,
     color: NEBULA_COLORS[i % NEBULA_COLORS.length],
-    alpha: 0.10 + nebRand() * 0.04,
+    alpha: 0.20 + nebRand() * 0.08,
   });
 }
 
 const rockRand = mulberry32(5151);
-// MID: 6 floating rocks, dark silhouettes with a faint warm rim on the
-// furnace-facing side. Big enough to read as "mid-distance", flat enough
-// (no glow, no glyph) to never be mistaken for a meteorite.
+// MID: 6 floating rocks, solid silhouettes with a warm rim on the
+// furnace-facing side and real surface detail. Round 6 redrew them as
+// rocks instead of flat dark hexagons: a lit gradient (dark cool top,
+// warm furnace-lit underside), a strong warm rim on the bottom edge, and
+// 3 craters each (dx/dy/r as fractions of the rock radius, so the pits
+// scale with the rock and never escape its silhouette).
 export const MID_ROCKS = [];
 for (let i = 0; i < 6; i++) {
   const radii = [];
   for (let k = 0; k < 7; k++) radii.push(0.78 + 0.22 * rockRand());
+  const craters = [];
+  for (let c = 0; c < 3; c++) {
+    craters.push({
+      dx: (rockRand() - 0.5) * 0.9,
+      dy: (rockRand() - 0.5) * 0.9,
+      r: 0.12 + rockRand() * 0.12,
+    });
+  }
   MID_ROCKS.push({
     x: rockRand() * CONFIG.WIDTH,
     y: 140 + rockRand() * 280,
     r: 18 + rockRand() * 24,
     rot: rockRand() * Math.PI * 2,
     radii,
+    craters,
   });
 }
 
@@ -184,22 +200,57 @@ for (let i = 0; i < 8; i++) {
   });
 }
 
-// NEAR embers: 14 fast, large, bright foreground motes. Positions come
-// from (index, time) only — deterministic, never game state. Small enough
-// (radius <= 4) and dim enough (alpha <= 0.85) to never cover a glyph.
+// NEAR embers: fast, large, bright foreground motes. Round 6 made them
+// unmistakably foreground: radius 4-7px (was 2-4), speed 60-124 px/s
+// (was 40-96), a brighter alpha floor, and a short trail behind each one
+// (see render.js) so the motion itself reads. Positions come from
+// (index, time) only — deterministic, never game state. Still
+// semi-transparent (alpha <= 0.85) and small next to a glyph, so a glyph
+// or the ship always reads through them; the trail is a thin low-alpha
+// streak, not a cover.
 export const NEAR_EMBERS = [];
 for (let i = 0; i < 14; i++) {
   NEAR_EMBERS.push({
     baseX: (i * 137 + 53) % CONFIG.WIDTH,
-    speed: 40 + (i % 5) * 14, // px/s upward — faster than the mid embers
+    speed: 60 + (i % 5) * 16, // px/s upward — much faster than the mid motes
     phase: i * 61,
-    r: 2 + (i % 3) * 1, // 2-4px
+    r: 4 + (i % 4), // 4-7px
     warm: i % 3 === 0,
   });
 }
 // The near embers' hard ceilings (the readability guarantee, tested).
-export const NEAR_EMBER_MAX_R = 4;
+export const NEAR_EMBER_MAX_R = 7;
 export const NEAR_EMBER_MAX_ALPHA = 0.85;
+
+/** Screen state of one near ember at `time` for the ship's current x:
+    wrapped x, rising y, alpha, radius and how far it has risen this cycle.
+    Pure (index, time, shipX) -> state, so the headless tests can check the
+    speed and the brightness without a canvas. The renderer draws the
+    trail from the speed: trail length = speed * NEAR_EMBER_TRAIL_S. */
+export const NEAR_EMBER_TRAIL_S = 0.10;
+export function emberState(e, time, shipX) {
+  const off = layerOffset(shipX, LAYERS.near.parallax);
+  const rise = (time * e.speed + e.phase) % 560;
+  const y = 580 - rise;
+  const wx = wrapX(e.baseX - off, CONFIG.WIDTH);
+  const a = Math.min(
+    NEAR_EMBER_MAX_ALPHA,
+    (0.6 + 0.3 * Math.abs(Math.sin(time * 2 + e.phase))) * (1 - rise / 620),
+  );
+  return { x: wx, y, alpha: Math.max(0, a), r: e.r, rise, trail: e.speed * NEAR_EMBER_TRAIL_S };
+}
+
+// ---- the furnace mouth flames (round 6) -----------------------------------
+// The furnace mouth holds FURNACE_FLAME_COUNT flame tongues across its
+// interior, flickering deterministically with time. Pure function of
+// (tongue index, time), so the headless tests can check the flicker
+// without a canvas. Heights stay inside [10, 32]px: tall enough to read
+// as fire inside the opening, short enough to stay inside the mouth.
+export const FURNACE_FLAME_COUNT = 7;
+export function furnaceFlameHeight(i, time) {
+  return 14 + 10 * Math.abs(Math.sin(time * 3.1 + i * 1.7))
+    + 6 * Math.abs(Math.sin(time * 7.3 + i * 2.3));
+}
 
 // NEAR bottom rim: the near lip of the furnace pit. A repeating jagged
 // silhouette, one tooth per 48px; the tooth height is a pure function of

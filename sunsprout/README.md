@@ -1,45 +1,68 @@
-# SUNSPROUT — OpenGame-structure rebuild (playtest copy)
+# SUNSPROUT — Phaser 4.2.1 Rebuild
 
-Rebuilt from scratch 2026-12-02 on OpenGame's structure. The previous
-SUNSPROUT felt like "a few boxes" — this is a new game: new code, new art,
-new layout, same spirit (30 days, water tank as lifeline, 600c goal).
+A gardening game: keep 24 plots watered from a tank that only rain refills
+for free. Grow crops, fill village orders, reach **600 coins by day 30**.
 
-**Play it here:** https://ssjeje998-afk.github.io/starforge-playtest/sunsprout/
+Playtest: https://ssjeje998-afk.github.io/starforge-playtest/sunsprout/
+(Test repo only — this is a playtest build, not the submission.)
 
-## How it plays
+## Structure
 
-Rain is rare — your tank is the garden's lifeline. Grow 6 crops across
-30 days and 3 seasons on 24 plots, keep them watered, fill village orders
-and reach **600 coins** before Autumn ends. Watch the top bar:
-**💧 TANK 120L · 6 DAYS LEFT**.
+```
+index.html        page shell: loads vendor/phaser.min.js, logic.js,
+                  i18n.js, audio.js, src/main.js
+logic.js          pure deterministic rules (seeded RNG, no DOM):
+                  createGame / act / endDay / runSelfTests (26 checks)
+i18n.js           9 languages, 124 keys each (EN, zh-CN, zh-TW, JA, KO,
+                  ES, FR, DE, PT); browser-locale auto-detect
+audio.js          procedural WebAudio BGM + SFX, no audio files
+src/main.js       Phaser 4.2.1 scene: procedural garden art, HUD,
+                  sidebar, toolbar, modals, particles, tweens, input
+vendor/phaser.min.js  Phaser 4.2.1 (vendored library, not our source)
+DESIGN.md         six-chapter design doc
+README.md         this file
+```
 
-- 6 crops × 5 growth stages (Radish, Lettuce, Carrot, Tomato, Strawberry, Pumpkin)
-- Water tank: watering costs 5L; rain refills +40L free; shop sells 20L
-- 3-day weather forecast; heatwaves dry the garden out
-- Pests (aphids, slugs, birds) — shoo them or spray; the scarecrow guards the near beds
-- Bees help crops grow; 5% of harvests are golden (3× value)
-- Village orders pay 1.5×; 8 gardener feats pay coins
-- 9 languages (🌐 button or L key); procedural music + sound (M to mute)
+## How to run
 
-## Controls
+No build step, no npm install, no network. Serve the folder over HTTP
+(Phaser needs a real origin for nothing in particular — plain file URLs also
+work, but a server is the reliable path):
 
-Click a plot to use the selected tool · 1–5 tools · E end day ·
-S shop · A almanac · L language · M sound · P pause · Esc close.
+```bash
+cd phaser
+python3 -m http.server 8931
+# open http://127.0.0.1:8931/
+```
 
-The day-summary modal owns the keyboard: E / Enter / Space / Esc / click
-all dismiss it, and no game key acts while it is open.
+`?seed=42` replays a deterministic run. `?lang=zh-CN` starts in Chinese.
 
-## Files (OpenGame layout)
+## How to play
 
-- `index.html` — entry · `logic.js` — pure deterministic logic (+ self-tests)
-- `render.js` — canvas garden (far/mid/near layers) · `i18n.js` — 9 languages
-- `audio.js` — procedural WebAudio · `main.js` — input, panels, modals
-- `game.json` — metadata · `tuning.json` — feel parameters
-- `DESIGN.md` — design doc · `assets/cover.webp` — cover
-- `test-logic.mjs` — headless checks · `shoot.py` — Playwright verification
+- **Click a plot** with the active tool. Tools (toolbar or keys 1–5):
+  Plant 🌱, Water 💧, Harvest 🧺, Compost 🌿, Shoo 🐛.
+- **E** ends the day (the summary modal owns the keyboard: E / Enter /
+  Space / Esc / click dismisses it — it never ends two days).
+- **S** shop (seeds, water, compost, spray), **A** almanac,
+  **L** cycle language, **M** mute, **P** / **Esc** pause.
+- Watch the top bar: **💧 tank L · N days left** is the lifeline. Rain is
+  free water — check the 3-day forecast. Village orders pay 1.5×.
 
-## Status
+## Verification
 
-Playtest copy only — **not** the submission. The submitted SUNSPROUT lives at
-https://github.com/ssjeje998-afk/sunsprout-garden (submission `01a23644`,
-2026-12-02 18:20). Do not modify it. Hard deadline Dec 3, 06:00 Beijing.
+```bash
+node -e "var L=require('./logic.js'); var r=L.runSelfTests(); console.log(r.passed+'/'+r.total)"
+python3 verify_sunsprout.py   # headless Chromium: real play + screenshots, 0 console errors
+```
+
+- Logic self-tests: 26/26. i18n parity: 124 keys × 9 languages.
+- Focused auto-play wins 5/5 seeds (673–765 coins); careless play ~160–230.
+- Source total ~121 KB, under the 163,840-byte dossier cap.
+  `vendor/phaser.min.js` is listed as vendored, not source.
+
+## Asset rules
+
+All art is procedural (`this.make.graphics` + `generateTexture`) — no
+external images, fonts, or sounds; the game makes zero network requests.
+Kenney Tiny Town tiles were style reference only and are not in this repo.
+Every line of game code was written fresh in this session.

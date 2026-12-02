@@ -5,109 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SUNSPROUT — Rain is rare, your tank is the lifeline</title>
 <style>
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { background: #2e4d2a; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: #3a2a18; }
-  #app { display: flex; gap: 12px; width: 1280px; margin: 0 auto; padding: 10px; }
-  #stage { width: 880px; flex: none; }
-  canvas { display: block; width: 880px; height: 640px; border-radius: 14px; box-shadow: 0 6px 24px rgba(0,0,0,.35); background: #69a84f; cursor: pointer; }
-  #toolbar { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; align-items: center; }
-  #toolbar button, #toolbar select { font-size: 15px; font-weight: 700; padding: 9px 13px; border: 0; border-radius: 10px; background: #fff8e7; color: #4a2f16; cursor: pointer; box-shadow: 0 2px 0 #c9a06a; }
-  #toolbar button:hover { background: #ffedb8; }
-  #toolbar button.active { background: #ffd94d; box-shadow: 0 2px 0 #b8860b; }
-  #toolbar button:disabled { opacity: .45; cursor: default; }
-  #toolbar select { background: #fff8e7; }
-  #endDayBtn { background: #7a5fd0 !important; color: #fff !important; box-shadow: 0 2px 0 #5a3fa8 !important; }
-  #side { width: 376px; flex: none; display: flex; flex-direction: column; gap: 10px; }
-  .card { background: #fff8e7; border-radius: 14px; padding: 12px 14px; box-shadow: 0 4px 14px rgba(0,0,0,.25); }
-  .card h3 { font-size: 16px; margin-bottom: 8px; color: #4a2f16; }
-  #todayChip { background: #ffd94d; border-radius: 12px; padding: 10px 12px; font-weight: 800; font-size: 15px; color: #4a2f16; box-shadow: 0 4px 14px rgba(0,0,0,.25); }
-  #forecastBody { display: flex; gap: 8px; }
-  .fcDay { flex: 1; text-align: center; background: #eef7e6; border-radius: 10px; padding: 8px 4px; font-size: 13px; }
-  .fcIcon { font-size: 24px; }
-  .ordRow, .shopRow, .almRow, .featRow { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 7px 2px; border-bottom: 1px dashed #d9c49a; font-size: 14px; }
-  .ordRow:last-child, .shopRow:last-child, .almRow:last-child, .featRow:last-child { border-bottom: 0; }
-  .ordRow button, .shopRow button { font-size: 13px; font-weight: 800; padding: 6px 10px; border: 0; border-radius: 8px; background: #5da244; color: #fff; cursor: pointer; }
-  .ordRow button:disabled { opacity: .4; cursor: default; }
-  .done { color: #5da244; font-weight: 800; }
-  .featRow { color: #9a8a72; }
-  .featRow.got { color: #3a2a18; }
-  .pill { display: inline-block; background: #eef7e6; border-radius: 8px; padding: 3px 8px; margin: 2px; font-size: 13px; }
-  .lbl { font-weight: 800; font-size: 13px; margin: 8px 0 4px; color: #7a5a34; }
-  .dim { color: #8a7a5e; }
-  .small { font-size: 12px; }
-  .bigBtn { display: block; width: 100%; margin-top: 12px; padding: 12px; font-size: 17px; font-weight: 800; border: 0; border-radius: 12px; background: #5da244; color: #fff; cursor: pointer; }
-  .bigBtn:hover { background: #4e8a3c; }
-  .bigBtn.small { margin-top: 8px; padding: 9px; font-size: 15px; }
-  #toast { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%) translateY(20px); background: rgba(43,33,24,.92); color: #fff; padding: 11px 20px; border-radius: 24px; font-size: 15px; font-weight: 600; opacity: 0; pointer-events: none; transition: opacity .25s, transform .25s; z-index: 60; max-width: 90vw; text-align: center; }
-  #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
-  #titleOverlay { position: fixed; inset: 0; background: rgba(20,35,15,.45); display: flex; align-items: center; justify-content: center; z-index: 50; }
-  .titleCard { width: 620px; max-width: 92vw; background: linear-gradient(180deg, #fff8e7, #ffedb8); border-radius: 22px; padding: 34px 38px; text-align: center; box-shadow: 0 18px 60px rgba(0,0,0,.5); }
-  .titleCard h1 { font-size: 54px; letter-spacing: 2px; color: #2e4d2a; }
-  .titleCard .tag { font-size: 17px; color: #7a5a34; margin: 8px 0 14px; }
-  .titleCard .how { font-size: 15px; line-height: 1.65; color: #4a2f16; text-align: left; background: rgba(255,255,255,.6); border-radius: 12px; padding: 12px 16px; }
-  .titleCard .diffRow { margin: 16px 0 4px; font-weight: 700; }
-  .titleCard select { font-size: 16px; padding: 8px 12px; border-radius: 10px; border: 2px solid #c9a06a; background: #fff; margin-left: 8px; }
-  .titleCard .stats { margin-top: 12px; font-size: 13px; color: #7a5a34; }
-  .titleCard .langRow { margin-top: 12px; }
-  .titleCard .langRow button { font-size: 14px; font-weight: 700; padding: 7px 12px; border-radius: 9px; border: 0; background: #eef7e6; cursor: pointer; }
-  .scrim { position: fixed; inset: 0; background: rgba(20,35,15,.55); display: flex; align-items: center; justify-content: center; z-index: 55; }
-  .modalCard { width: 520px; max-width: 92vw; max-height: 88vh; overflow: auto; background: #fff8e7; border-radius: 18px; padding: 26px 28px; box-shadow: 0 18px 60px rgba(0,0,0,.5); }
-  .modalCard h2 { font-size: 26px; margin-bottom: 8px; color: #2e4d2a; }
-  .modalCard h3 { font-size: 16px; margin: 14px 0 4px; color: #7a5a34; }
-  .modalCard p { line-height: 1.6; font-size: 15px; }
-  .sumLines { background: rgba(255,255,255,.65); border-radius: 12px; padding: 12px 16px; margin: 12px 0; line-height: 1.9; font-size: 15px; }
+  html, body { margin: 0; padding: 0; background: #2e4d2a; height: 100%; overflow: hidden; }
+  #game { display: flex; align-items: center; justify-content: center; height: 100vh; }
+  canvas { border-radius: 10px; box-shadow: 0 8px 30px rgba(0,0,0,.4); }
 </style>
 </head>
 <body>
-<div id="app">
-  <div id="stage">
-    <canvas id="game" width="880" height="640"></canvas>
-    <div id="toolbar">
-      <button data-tool="plant">🌱 Plant</button>
-      <select id="seedPick" style="display:none"></select>
-      <button data-tool="water" class="active">💧 Water</button>
-      <button data-tool="harvest">🧺 Harvest</button>
-      <button data-tool="compost">🌿 Compost</button>
-      <button data-tool="shoo">🐛 Shoo pest</button>
-      <button id="endDayBtn">🌙 END DAY (E)</button>
-      <button id="shopBtn">🛒 Shop</button>
-      <button id="almBtn">📖 Almanac</button>
-      <button id="langBtn">🌐 Language</button>
-      <button id="sndBtn">🔊 Sound 🔊</button>
-    </div>
-  </div>
-  <div id="side">
-    <div id="todayChip">🎯</div>
-    <div class="card"><h3 id="fcTitle">🌦 Forecast</h3><div id="forecastBody"></div></div>
-    <div class="card"><h3 id="ordTitle">📋 Village Orders</h3><div id="ordersBody"></div></div>
-    <div class="card"><h3 id="featTitle">🏆 Gardener Feats</h3><div id="featsBody"></div></div>
-    <div class="card"><h3 id="invTitle">🎒 Seeds / Basket</h3><div id="invBody"></div></div>
-  </div>
-</div>
-<div id="titleOverlay">
-  <div class="titleCard">
-    <h1 id="titleText">SUNSPROUT</h1>
-    <div class="tag" id="tagText"></div>
-    <div class="how" id="howText"></div>
-    <div class="diffRow"><span id="diffLabel">Difficulty</span>
-      <select id="diffSel">
-        <option value="easy">Easy</option>
-        <option value="normal" selected>Normal</option>
-        <option value="hard">Hard</option>
-      </select>
-    </div>
-    <button class="bigBtn" id="startBtn">▶ START GARDENING</button>
-    <button class="bigBtn" id="contBtn" style="display:none;background:#7a5fd0">▶ CONTINUE</button>
-    <div class="stats">6 crops · 24 plots · 3 seasons · 3 pests · 8 feats · 9 languages · 30 days → 600 coins</div>
-    <div class="langRow"><button id="titleLangBtn">🌐 Language</button></div>
-  </div>
-</div>
-<div id="modalRoot"></div>
-<div id="toast"></div>
+<div id="game"></div>
+<script src="vendor/phaser.min.js"></script>
 <script src="logic.js"></script>
 <script src="i18n.js"></script>
 <script src="audio.js"></script>
-<script src="render.js"></script>
-<script src="main.js"></script>
+<script src="src/main.js"></script>
 </body>
 </html>

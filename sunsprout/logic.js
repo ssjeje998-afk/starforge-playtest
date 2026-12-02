@@ -1,6 +1,7 @@
-/* SUNSPROUT logic.js — pure deterministic game logic (OpenGame logic.js).
+/* SUNSPROUT logic.js — pure deterministic game logic.
    No DOM, no Math.random, no Date.now. All randomness flows through the
-   seeded RNG stored in state.rng. Works in Node and in the browser. */
+   seeded RNG stored in state.rng. Works in Node and in the browser.
+   The Phaser scene calls createGame / act / endDay and reads state only. */
 (function (root) {
   'use strict';
   var TUNING = { daysTotal: 30, energyMax: 12, goalCoins: 600, goldenChance: 0.05,
@@ -25,6 +26,7 @@
     { id: 'pumpkin', coins: 15 }, { id: 'bee', coins: 10 },
     { id: 'market', coins: 15 }, { id: 'basket', coins: 15 }
   ];
+  var SEASONS = ['spring', 'summer', 'autumn'];
   var WEATHERS = ['sunny', 'cloudy', 'rain', 'heatwave'];
 
   function cropById(id) { for (var i = 0; i < CROPS.length; i++) if (CROPS[i].id === id) return CROPS[i]; return null; }
@@ -44,6 +46,17 @@
   function isRipe(plot, day) {
     if (!plot.crop) return false;
     return plot.growth >= needOf(cropById(plot.crop), day);
+  }
+  function nextRipeCrop(st) {
+    // crop id of the planted plot closest to ripening (null when none)
+    var best = null, bestLeft = 1e9;
+    for (var i = 0; i < st.plots.length; i++) {
+      var p = st.plots[i];
+      if (!p.crop || isRipe(p, st.day)) continue;
+      var left = needOf(cropById(p.crop), st.day) - p.growth;
+      if (left < bestLeft) { bestLeft = left; best = p.crop; }
+    }
+    return best;
   }
   // mulberry32 stepped on state.rng (deterministic, serializable)
   function nextRand(st) {
@@ -345,7 +358,6 @@
     var coinsBefore = s2.coins;
     r = act(s2, { type: 'sellAll' });
     ck('sellAll pays basket value', r.ok && r.coins === v && s2.coins === coinsBefore + v);
-    // determinism: same seed + same actions = same state
     function script(seed) {
       var g = createGame(seed, 'normal');
       act(g, { type: 'plant', plot: 1, crop: 'lettuce' });
@@ -355,35 +367,30 @@
     }
     ck('deterministic same seed', script(42) === script(42));
     ck('different seed differs', script(42) !== script(43));
-    // endDay advances exactly one day
     var s3 = createGame(99, 'normal');
     endDay(s3);
     ck('endDay +1 day only', s3.day === 2 && s3.energy === 12);
-    // wilt after 2 dry days (force sunny so no rain waters the plot)
     var s4 = createGame(5, 'normal');
     act(s4, { type: 'plant', plot: 3, crop: 'radish' });
     s4.forecast[0] = 'sunny'; s4.forecast[1] = 'sunny';
     endDay(s4); endDay(s4);
     ck('crop wilts after 2 dry days', !s4.plots[3].crop && s4.stats.wilted === 1);
-    // rain guaranteed within 3 days
     var s5 = createGame(1234, 'normal'), seen = 0;
     for (var d = 0; d < 12; d++) { var f = s5.forecast[0]; if (f === 'rain') seen = 0; else seen += 1; if (seen > 2) break; endDay(s5); }
     ck('rain at least every 3 days', seen <= 2);
-    // 30-day auto-play reaches an ending
     var s6 = createGame(2026, 'normal');
     for (var t = 0; t < 40 && s6.phase === 'play'; t++) {
-      for (var pi = 0; pi < 24; pi++) {
-        if (s6.energy <= 0) break;
-        if (isRipe(s6.plots[pi], s6.day)) act(s6, { type: 'harvest', plot: pi });
-        else if (s6.plots[pi].crop && s6.plots[pi].water < 2) act(s6, { type: 'water', plot: pi });
-        else if (!s6.plots[pi].crop && s6.seeds.radish) act(s6, { type: 'plant', plot: pi, crop: 'radish' });
+      for (var pi = 0; pi < 12 && s6.energy > 0; pi++) {
+        if (s6.plots[pi].pest) { act(s6, { type: 'shoo', plot: pi }); continue; }
+        if (isRipe(s6.plots[pi], s6.day)) { act(s6, { type: 'harvest', plot: pi }); continue; }
+        if (s6.plots[pi].crop && s6.plots[pi].water === 0) { act(s6, { type: 'water', plot: pi }); continue; }
+        if (!s6.plots[pi].crop && s6.seeds.radish) act(s6, { type: 'plant', plot: pi, crop: 'radish' });
       }
       if (basketValue(s6) > 0) act(s6, { type: 'sellAll' });
       endDay(s6);
     }
     ck('auto-play ends by day 31', s6.phase === 'over' && (s6.result === 'win' || s6.result === 'lose'));
     ck('auto-play earned coins', s6.stats.earned > 0);
-    // buy / fulfil paths
     var s7 = createGame(11, 'normal');
     r = act(s7, { type: 'buy', item: 'water' });
     ck('buy water ok', r.ok && s7.tank === 140 && s7.coins === 56); // 60-12 +8 full-tank feat
@@ -392,14 +399,19 @@
     s7.basket = { radish: 4 }; s7.orders = [{ crop: 'radish', qty: 2, pay: 27, done: false }];
     r = act(s7, { type: 'fulfil', order: 0 });
     ck('fulfil pays premium', r.ok && r.coins === 27 && s7.basket.radish === 2);
+    ck('nextRipeCrop finds growing crop', (function () {
+      var g = createGame(3, 'normal');
+      act(g, { type: 'plant', plot: 0, crop: 'radish' });
+      return nextRipeCrop(g) === 'radish';
+    })());
     var passed = checks.filter(function (c) { return c.pass; }).length;
     return { passed: passed, failed: checks.length - passed, total: checks.length, checks: checks };
   }
 
-  var api = { TUNING: TUNING, CROPS: CROPS, PESTS: PESTS, FEATS: FEATS, WEATHERS: WEATHERS,
+  var api = { TUNING: TUNING, CROPS: CROPS, PESTS: PESTS, FEATS: FEATS, SEASONS: SEASONS, WEATHERS: WEATHERS,
     createGame: createGame, act: act, endDay: endDay, seasonOf: seasonOf,
-    needOf: needOf, stageOf: stageOf, isRipe: isRipe, daysLeft: daysLeft,
-    dailyUse: dailyUse, basketCount: basketCount, basketValue: basketValue,
+    needOf: needOf, stageOf: stageOf, isRipe: isRipe, nextRipeCrop: nextRipeCrop,
+    daysLeft: daysLeft, dailyUse: dailyUse, basketCount: basketCount, basketValue: basketValue,
     totalCoins: totalCoins, getStats: getStats, runSelfTests: runSelfTests,
     cropById: cropById };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

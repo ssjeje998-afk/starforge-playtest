@@ -10,6 +10,7 @@
 // directly.
 
 import { CROP_ORDER } from './config.js';
+import { t } from './i18n.js';
 
 /** Play three real days: plant a mixed garden on day 1, water and plant
  *  more on day 2, and land on day 3 — the guaranteed rain day — with
@@ -77,7 +78,7 @@ export function installShots(api, hooks) {
       api.harvest(1);
       api.sellAll();
       w.tool = 'harvest';
-      w.banner = { text: 'RAIN! +40L IN THE TANK', sub: 'Every plot drank — the radishes came in ripe.', t: 0, life: 4 };
+      w.banner = { text: t('b.rainB'), sub: t('b.rainSub'), t: 0, life: 4 };
       return 'harvest';
     },
 

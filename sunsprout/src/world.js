@@ -4,6 +4,7 @@
 // main.js only calls these verbs. No DOM, no audio, no canvas in this file.
 
 import { CONFIG, CROPS, CROP_ORDER, PESTS, SEASONS, WEATHER, START_SEEDS } from './config.js';
+import { t, cropName, seasonName, weatherName } from './i18n.js';
 import { RNG } from './random.js';
 
 const BED_COUNT = 6;
@@ -13,10 +14,6 @@ export const PLOT_COUNT = BED_COUNT * PLOTS_PER_BED;
 export function seasonFor(day) {
   for (const s of SEASONS) if (day >= s.days[0] && day <= s.days[1]) return s;
   return SEASONS[SEASONS.length - 1];
-}
-
-export function weatherName(kind) {
-  return WEATHER[kind].name;
 }
 
 function newPlot() {
@@ -181,23 +178,23 @@ export function createWorld(seed) {
     Object.keys(state).forEach((k) => delete state[k]);
     Object.assign(state, fresh.state);
     state.screen = 'playing';
-    state.banner = { text: 'SPRING — DAY 1', sub: 'Click a plot, pick a seed, water it.', t: 0, life: 3 };
+    state.banner = { text: t('b.start'), sub: t('guide'), t: 0, life: 3 };
     emit('start');
   }
 
   // ---- verbs (each costs energy unless noted) ------------------------------
 
   function spendEnergy() {
-    if (state.energy <= 0) { say('Out of energy — end the day to rest.'); return false; }
+    if (state.energy <= 0) { say(t('m.noEnergy')); return false; }
     state.energy -= 1;
     return true;
   }
 
   function plant(plotIdx, cropId) {
     const p = state.plots[plotIdx];
-    if (p.crop) { say('Something already grows here.'); return false; }
-    if (p.pest === 'weed') { say('Pull the weed first.'); return false; }
-    if ((state.seeds[cropId] || 0) <= 0) { say(`No ${CROPS[cropId].name} seeds — buy some in the shop.`); return false; }
+    if (p.crop) { say(t('m.occupied')); return false; }
+    if (p.pest === 'weed') { say(t('m.weed')); return false; }
+    if ((state.seeds[cropId] || 0) <= 0) { say(t('m.noSeeds', { c: cropName(cropId) })); return false; }
     if (!spendEnergy()) return false;
     state.seeds[cropId] -= 1;
     state.plots[plotIdx] = { ...newPlot(), moisture: p.moisture, fertility: p.fertility, crop: cropId, progress: 0 };
@@ -209,7 +206,7 @@ export function createWorld(seed) {
 
   function water(plotIdx) {
     const p = state.plots[plotIdx];
-    if (state.tank < CONFIG.waterCostPerPlot) { say('The tank is empty — wait for rain or buy water.'); return false; }
+    if (state.tank < CONFIG.waterCostPerPlot) { say(t('m.tankEmpty')); return false; }
     if (!spendEnergy()) return false;
     state.tank -= CONFIG.waterCostPerPlot;
     p.moisture = CONFIG.waterMoisture;
@@ -221,7 +218,7 @@ export function createWorld(seed) {
 
   function harvest(plotIdx) {
     const p = state.plots[plotIdx];
-    if (!p.crop || !p.mature || p.dead || p.goneToSeed) { say('Nothing ripe to harvest here.'); return false; }
+    if (!p.crop || !p.mature || p.dead || p.goneToSeed) { say(t('m.noRipe')); return false; }
     if (!spendEnergy()) return false;
     const value = sellValue(p.crop, plotIdx);
     state.harvest[p.crop] = (state.harvest[p.crop] || 0) + 1;
@@ -246,8 +243,8 @@ export function createWorld(seed) {
       emit('pullweed', { plot: plotIdx });
       return true;
     }
-    if (!p.crop) { say('Nothing to pull here.'); return false; }
-    if (!p.dead && !p.goneToSeed) { say('That crop is still alive — harvest it when ripe.'); return false; }
+    if (!p.crop) { say(t('m.noPull')); return false; }
+    if (!p.dead && !p.goneToSeed) { say(t('m.alive')); return false; }
     if (!spendEnergy()) return false;
     const wasDead = p.dead;
     state.plots[plotIdx] = { ...newPlot(), moisture: p.moisture, fertility: p.fertility };
@@ -270,7 +267,7 @@ export function createWorld(seed) {
 
   function applyCompost(plotIdx) {
     const p = state.plots[plotIdx];
-    if (state.compost <= 0) { say('No compost — buy a bag in the shop.'); return false; }
+    if (state.compost <= 0) { say(t('m.noCompost')); return false; }
     if (!spendEnergy()) return false;
     state.compost -= 1;
     p.fertility = Math.min(100, p.fertility + CONFIG.compostFertility);
@@ -280,7 +277,7 @@ export function createWorld(seed) {
 
   function buySeed(cropId) {
     const c = CROPS[cropId];
-    if (state.coins < c.price) { say(`Not enough coins for ${c.name} seeds (${c.price}c).`); return false; }
+    if (state.coins < c.price) { say(t('m.noCoinsSeed', { c: cropName(cropId), p: c.price })); return false; }
     state.coins -= c.price;
     state.seeds[cropId] = (state.seeds[cropId] || 0) + 1;
     emit('buy', { what: 'seed', crop: cropId });
@@ -288,8 +285,8 @@ export function createWorld(seed) {
   }
 
   function buyWater() {
-    if (state.coins < CONFIG.waterBuyCost) { say(`Not enough coins for water (${CONFIG.waterBuyCost}c).`); return false; }
-    if (state.tank >= CONFIG.tankCapacity) { say('The tank is already full.'); return false; }
+    if (state.coins < CONFIG.waterBuyCost) { say(t('m.noCoinsWater', { p: CONFIG.waterBuyCost })); return false; }
+    if (state.tank >= CONFIG.tankCapacity) { say(t('m.tankFull')); return false; }
     state.coins -= CONFIG.waterBuyCost;
     state.tank = Math.min(CONFIG.tankCapacity, state.tank + CONFIG.waterBuyLitres);
     emit('buy', { what: 'water' });
@@ -297,7 +294,7 @@ export function createWorld(seed) {
   }
 
   function buyCompost() {
-    if (state.coins < CONFIG.compostCost) { say(`Not enough coins for compost (${CONFIG.compostCost}c).`); return false; }
+    if (state.coins < CONFIG.compostCost) { say(t('m.noCoinsCompost', { p: CONFIG.compostCost })); return false; }
     state.coins -= CONFIG.compostCost;
     state.compost += 1;
     emit('buy', { what: 'compost' });
@@ -312,7 +309,7 @@ export function createWorld(seed) {
 
   function sellAll() {
     const total = harvestTotalValue();
-    if (total <= 0) { say('Nothing harvested to sell yet.'); return false; }
+    if (total <= 0) { say(t('m.noSell')); return false; }
     state.coins += total;
     state.earned += total;
     state.stats.sold += total;
@@ -422,10 +419,10 @@ export function createWorld(seed) {
     const season = seasonFor(state.day);
     const wToday = state.weather[state.day - 1];
     state.banner = {
-      text: `${season.name.toUpperCase()} — DAY ${state.day}`,
-      sub: wToday === 'rain' ? 'Rain! The tank refills +40L and every plot drinks.'
-        : wToday === 'heatwave' ? 'Heatwave! Crops drink double water today.'
-        : `${weatherName(wToday)} — a good day for the garden.`,
+      text: t('b.day', { s: seasonName(season.name).toUpperCase(), d: state.day }),
+      sub: wToday === 'rain' ? t('b.rain')
+        : wToday === 'heatwave' ? t('b.heat')
+        : t('b.sub', { w: weatherName(wToday) }),
       t: 0, life: 3,
     };
   }

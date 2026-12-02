@@ -77,12 +77,17 @@
   .howto {
     margin-top: 16px;
     max-width: 640px;
+    box-sizing: border-box;
+    min-height: 337px; /* equalises the title layout across languages: the
+      start button + hint land in the same clean spot (below the toolbar,
+      above the control buttons) whether the how-to is short (zh/ja) or
+      long (fr/de) — see the fr/de/es/pt trims in i18n.js */
     background: rgba(0, 0, 0, 0.6);
     border: 1px solid rgba(255, 176, 60, 0.55);
     border-radius: 10px;
     padding: 12px 18px;
     font-size: clamp(12px, 1.8vw, 14px);
-    line-height: 1.85;
+    line-height: 1.7;
     text-align: left;
   }
   .howto b { color: #ffd23c; }
@@ -199,10 +204,10 @@
 
   <div id="title-screen" class="overlay">
     <div class="game-title">SUNSPROUT</div>
-    <div class="tagline">Rain is rare — your tank is the garden's lifeline.</div>
-    <div class="volume">6 crops &nbsp;·&nbsp; 3 seasons &nbsp;·&nbsp; 3 pests &nbsp;·&nbsp; 24 plots &nbsp;·&nbsp; 5 growth stages &nbsp;·&nbsp; 30 days to earn 600c</div>
+    <div class="tagline" id="title-tagline">Rain is rare — your tank is the garden's lifeline.</div>
+    <div class="volume" id="title-volume">6 crops &nbsp;·&nbsp; 3 seasons &nbsp;·&nbsp; 3 pests &nbsp;·&nbsp; 24 plots &nbsp;·&nbsp; 5 growth stages &nbsp;·&nbsp; 30 days to earn 600c</div>
     <div id="best-line" class="best"></div>
-    <div class="howto">
+    <div class="howto" id="howto">
       <b>HOW TO PLAY</b><br>
       <b>Click a plot, pick a seed, water it.</b> Crops drink every day — a dry plot wilts, two dry days and the crop dies.<br>
       <span class="blue">💧 Water</span> comes from your tank (150L). <b>Rain</b> refills +40L and waters every plot. <b>Heatwaves</b> double the drink.<br>
@@ -212,21 +217,21 @@
       <b>Energy:</b> 12 actions a day. <b>Goal:</b> earn 600 coins by the end of Autumn (day 30).
     </div>
     <button id="start-btn" class="big-btn">▶ &nbsp;START PLANTING</button>
-    <div class="hint">or press ENTER — the soil is warm</div>
+    <div class="hint" id="start-hint">or press ENTER — the soil is warm</div>
   </div>
 
   <div id="gameover-screen" class="overlay hidden">
-    <div class="over-title">SEASON OVER</div>
-    <div class="tagline">The last leaf has fallen — but the garden remembers every run.</div>
+    <div class="over-title" id="over-title">SEASON OVER</div>
+    <div class="tagline" id="over-tagline">The last leaf has fallen — but the garden remembers every run.</div>
     <div id="final-stats"></div>
     <button id="restart-btn" class="big-btn">↻ &nbsp;PLANT AGAIN</button>
-    <div class="hint">or press ENTER</div>
+    <div class="hint" id="restart-hint">or press ENTER</div>
   </div>
 
   <div id="almanac-panel" class="hidden">
     <div class="a-card">
-      <h2>📖 GARDENER'S ALMANAC</h2>
-      <div class="a-sub">Every crop and pest in the garden — press A or CLOSE to return.</div>
+      <h2 id="almanac-title">📖 GARDENER'S ALMANAC</h2>
+      <div class="a-sub" id="almanac-sub">Every crop and pest in the garden — press A or CLOSE to return.</div>
       <div id="almanac-rows"></div>
       <button id="almanac-close" class="a-close">CLOSE [A]</button>
     </div>
@@ -236,6 +241,7 @@
 <div id="controls">
   <button id="almanac-btn" class="ctl-btn">📖 ALMANAC [A]</button>
   <button id="mute-btn" class="ctl-btn">🔊 SOUND ON</button>
+  <button id="lang-btn" class="ctl-btn">🌐 LANGUAGE</button>
 </div>
 <div id="keys-line">
   <b>1–6</b> pick a seed &nbsp;·&nbsp; <b>W</b> water &nbsp;·&nbsp; <b>H</b> harvest &nbsp;·&nbsp; <b>X</b> pull &nbsp;·&nbsp; <b>C</b> compost &nbsp;·&nbsp; <b>E</b> end day &nbsp;·&nbsp; <b>A</b> almanac &nbsp;·&nbsp; <b>P</b> pause &nbsp;·&nbsp; <b>M</b> mute<br>

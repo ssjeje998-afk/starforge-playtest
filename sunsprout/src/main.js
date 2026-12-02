@@ -11,6 +11,16 @@ import { AudioSys } from './audio.js';
 import { installShots } from './shots.js';
 import { freshSeed } from './random.js';
 import { loadSprites } from './sprites.js';
+import {
+  t, getLang, setLang, nextLang, loadSavedLang, LANGS,
+  cropName, cropDesc, pestName, pestEffect, pestCounter,
+  seasonName, weatherName, featName, featDesc,
+} from './i18n.js';
+
+// Language first: the saved language (or the browser locale) must load
+// BEFORE the world is created, so the first strings are already translated.
+loadSavedLang();
+window.__i18n = { getLang, setLang: setLanguage, nextLang: cycleLanguage, t, applyLanguage, cycleLanguage };
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
@@ -42,7 +52,7 @@ try {
 function refreshBestLine() {
   if (!bestLineEl) return;
   bestLineEl.textContent = bestScore > 0
-    ? `BEST HARVEST ${bestScore.toLocaleString('en-US')}c`
+    ? t('best', { n: bestScore.toLocaleString('en-US') })
     : '';
 }
 
@@ -54,13 +64,22 @@ function showTitle() {
   refreshBestLine();
 }
 
+let gameOverIsBest = false;
+
+function finalStatsHTML(isBest) {
+  return (w.won ? t('ov.won') + '<br>' : t('ov.lost') + '<br>') +
+    t('ov.earned', { e: w.earned, g: CONFIG.goalCoins, d: w.stats.daysPlayed }) + '<br>' +
+    t('ov.stats', { p: w.stats.planted, w: w.stats.watered, h: w.stats.harvested }) + '<br>' +
+    (isBest ? t('ov.newBest') : t('ov.best', { b: bestScore }));
+}
+
 function showGameOver() {
   gameoverEl.classList.remove('hidden');
   titleEl.classList.add('hidden');
   almanacEl.classList.add('hidden');
   w.almanacOpen = false;
-  const isBest = w.earned > bestScore;
-  if (isBest) {
+  gameOverIsBest = w.earned > bestScore;
+  if (gameOverIsBest) {
     bestScore = w.earned;
     try {
       localStorage.setItem(BEST_KEY, String(bestScore));
@@ -68,15 +87,7 @@ function showGameOver() {
       /* storage unavailable (private mode) — the run still counts */
     }
   }
-  finalStatsEl.innerHTML =
-    (w.won
-      ? `★ THE GARDEN PAID OFF — GOAL REACHED! ★<br>`
-      : `The season ended short of the goal.<br>`) +
-    `COINS EARNED <b>${w.earned}c</b> / ${CONFIG.goalCoins}c &nbsp;·&nbsp; ` +
-    `DAYS <b>${w.stats.daysPlayed}</b><br>` +
-    `PLANTED <b>${w.stats.planted}</b> &nbsp;·&nbsp; WATERED <b>${w.stats.watered}</b> &nbsp;·&nbsp; ` +
-    `HARVESTED <b>${w.stats.harvested}</b><br>` +
-    (isBest ? `★ NEW BEST HARVEST! ★` : `BEST HARVEST <b>${bestScore}c</b>`);
+  finalStatsEl.innerHTML = finalStatsHTML(gameOverIsBest);
 }
 
 function hideOverlays() {
@@ -90,26 +101,25 @@ function almanacRowsHTML() {
   const season = seasonFor(w.day).name.toLowerCase();
   const cropRows = CROP_ORDER.map((id) => {
     const c = CROPS[id];
-    const bonus = c.bonus[season] ? ` · ${season} ×${c.bonus[season]}` : '';
-    const bee = id === 'sunflower' ? ' · bees +25% to neighbours' : '';
+    const bonus = c.bonus[season] ? t('al.bonus', { s: seasonName(season), m: c.bonus[season] }) : '';
     return `<div class="a-row">
       <span class="a-dot" style="background:${c.color}"></span>
-      <span class="a-name" style="color:${c.color}">${c.name}</span>
-      <span class="a-effect">${c.days}d · ${c.water}L/day · seed ${c.price}c · sells ${c.value}c${bonus}${bee}<br><span class="a-counter">${c.desc}</span></span>
-      <span class="a-count">grown: <b>${w.grown[id] || 0}</b></span>
+      <span class="a-name" style="color:${c.color}">${cropName(id)}</span>
+      <span class="a-effect">${t('al.crop', { d: c.days, w: c.water, p: c.price, v: c.value })}${bonus}<br><span class="a-counter">${cropDesc(id)}</span></span>
+      <span class="a-count">${t('al.grown', { n: w.grown[id] || 0 })}</span>
     </div>`;
   }).join('');
   const pestRows = PEST_ORDER.map((id) => {
     const p = PESTS[id];
     return `<div class="a-row">
       <span class="a-dot" style="background:${p.color}"></span>
-      <span class="a-name" style="color:${p.color}">${p.name}</span>
-      <span class="a-effect">${p.effect}<br><span class="a-counter">Counter: ${p.counter}</span></span>
-      <span class="a-count">dealt with: <b>${w.squashed[id] || 0}</b></span>
+      <span class="a-name" style="color:${p.color}">${pestName(id)}</span>
+      <span class="a-effect">${pestEffect(id)}<br><span class="a-counter">${t('al.counter', { c: pestCounter(id) })}</span></span>
+      <span class="a-count">${t('al.dealt', { n: w.squashed[id] || 0 })}</span>
     </div>`;
   }).join('');
-  return `<div class="a-head">🌱 CROPS — days to grow · water per day · seed cost · sale price</div>${cropRows}` +
-    `<div class="a-head">🐛 PESTS — what they do, and how to stop them</div>${pestRows}`;
+  return `<div class="a-head">${t('al.crops')}</div>${cropRows}` +
+    `<div class="a-head">${t('al.pests')}</div>${pestRows}`;
 }
 
 function showAlmanac() {
@@ -133,7 +143,64 @@ function startGame() {
 function toggleMute() {
   audio.unlock();
   const muted = audio.toggleMute();
-  muteBtn.textContent = muted ? '🔇 SOUND OFF' : '🔊 SOUND ON';
+  muteBtn.textContent = muted ? t('ct.muteOff') : t('ct.muteOn');
+}
+
+// ---- language ---------------------------------------------------------------
+// Every DOM string lives in the i18n dictionary, so switching language is
+// a re-render, never a reload. Canvas text reads t() live every frame, so
+// it follows the switch on its own; open panels re-render here.
+
+function applyLanguage() {
+  document.documentElement.lang = getLang();
+  const setText = (id, key) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = t(key);
+  };
+  const setHTML = (id, key) => {
+    const el = document.getElementById(id);
+    if (el) el.innerHTML = t(key);
+  };
+  setText('title-tagline', 'ti.tag');
+  setText('title-volume', 'ti.vol');
+  setHTML('howto', 'ti.howto');
+  setText('start-btn', 'ti.start');
+  setText('start-hint', 'ti.hint');
+  setText('over-title', 'ov.title');
+  setText('over-tagline', 'ov.tag');
+  setText('restart-btn', 'ov.restart');
+  setText('restart-hint', 'ov.hint');
+  setText('almanac-title', 'al.title');
+  setText('almanac-sub', 'al.sub');
+  setText('almanac-close', 'al.close');
+  setText('almanac-btn', 'ct.almanac');
+  setText('lang-btn', 'ct.lang');
+  const keysEl = document.getElementById('keys-line');
+  if (keysEl) keysEl.innerHTML = t('k.1') + t('k.2');
+  muteBtn.textContent = audio.muted ? t('ct.muteOff') : t('ct.muteOn');
+  refreshBestLine();
+  if (w.almanacOpen) almanacRowsEl.innerHTML = almanacRowsHTML();
+  if (w.screen === 'gameover' && !gameoverEl.classList.contains('hidden')) {
+    finalStatsEl.innerHTML = finalStatsHTML(gameOverIsBest);
+  }
+  optRenderOrders();
+  optRenderFeats();
+  if (optSummaryOpen) optRenderSummary();
+}
+
+/** Switch to a language code (button / programmatic). Unknown codes are ignored. */
+function setLanguage(code) {
+  if (!setLang(code)) return;
+  applyLanguage();
+}
+
+/** Cycle to the next language (L key / 🌐 button) and say which one. */
+function cycleLanguage() {
+  const code = nextLang();
+  applyLanguage();
+  const lang = LANGS.find((l) => l.code === code);
+  optShowToast(t('to.lang', { n: lang ? lang.native : code }));
+  audio.clickSound();
 }
 
 // ---- buttons ---------------------------------------------------------------
@@ -143,6 +210,7 @@ document.getElementById('restart-btn').addEventListener('click', startGame);
 document.getElementById('almanac-btn').addEventListener('click', () => {
   audio.unlock();
   audio.clickSound();
+  if (optSummaryOpen) return; // the day-summary modal owns the screen while up
   if (w.almanacOpen) hideAlmanac();
   else if (w.screen !== 'title') showAlmanac();
 });
@@ -151,6 +219,10 @@ document.getElementById('almanac-close').addEventListener('click', () => {
   hideAlmanac();
 });
 muteBtn.addEventListener('click', toggleMute);
+document.getElementById('lang-btn').addEventListener('click', () => {
+  audio.unlock();
+  cycleLanguage();
+});
 window.addEventListener('keydown', () => audio.unlock(), { once: true });
 
 // ---- screenshot staging -----------------------------------------------------
@@ -170,18 +242,18 @@ function handleEvents(events) {
     else if (e.type === 'water') {
       audio.waterSound();
       const c = plotCenter(e.plot);
-      w.floaters.push({ x: c.x, y: c.y - 20, text: '+moisture', color: '#7cc4ff', t: 0, life: 1 });
+      w.floaters.push({ x: c.x, y: c.y - 20, text: t('f.moist'), color: '#7cc4ff', t: 0, life: 1 });
     } else if (e.type === 'harvest') {
       audio.harvestSound(e.value);
       const c = plotCenter(e.plot);
-      w.floaters.push({ x: c.x, y: c.y - 20, text: `+${e.value}c ${CROPS[e.crop].name}`, color: '#ffd23c', t: 0, life: 1.2 });
+      w.floaters.push({ x: c.x, y: c.y - 20, text: t('f.harvest', { v: e.value, c: cropName(e.crop) }), color: '#ffd23c', t: 0, life: 1.2 });
     } else if (e.type === 'squash' || e.type === 'pullweed' || e.type === 'clear') {
       audio.squishSound();
     } else if (e.type === 'compost') { audio.plantSound(); }
     else if (e.type === 'buy') { audio.clickSound(); }
     else if (e.type === 'sell') {
       audio.sellSound();
-      w.floaters.push({ x: 480, y: 300, text: `SOLD +${e.value}c`, color: '#ffd23c', t: 0, life: 1.6 });
+      w.floaters.push({ x: 480, y: 300, text: t('f.sold', { v: e.value }), color: '#ffd23c', t: 0, life: 1.6 });
     } else if (e.type === 'mature') { audio.matureSound(); }
     else if (e.type === 'wither') { audio.witherSound(); }
     else if (e.type === 'eaten') { audio.witherSound(); }
@@ -207,7 +279,7 @@ function applyToolToPlot(plot) {
 }
 
 function handleClick(x, y) {
-  if (w.screen !== 'playing' || w.paused) return;
+  if (w.screen !== 'playing' || w.paused || optSummaryOpen) return;
   if (w.almanacOpen) return;
   const hit = hitTest(w, x, y);
   if (!hit) return;
@@ -234,9 +306,9 @@ function handleClick(x, y) {
 
 let lastT = 0;
 
-function frame(t) {
-  const dt = Math.min(0.05, lastT === 0 ? 0.016 : (t - lastT) / 1000);
-  lastT = t;
+function frame(now) {
+  const dt = Math.min(0.05, lastT === 0 ? 0.016 : (now - lastT) / 1000);
+  lastT = now;
 
   const inp = input.poll();
   w.mouseX = inp.mouseX;
@@ -250,28 +322,41 @@ function frame(t) {
     startGame();
   }
 
-  if (inp.almanacPressed) {
-    if (w.almanacOpen) hideAlmanac();
-    else if (w.screen !== 'title') showAlmanac();
-  }
-  if (inp.pausePressed && w.screen === 'playing' && !w.almanacOpen) {
-    w.paused = !w.paused;
-    audio.clickSound();
-  }
+  if (inp.langPressed) cycleLanguage();
   if (inp.mutePressed) toggleMute();
 
-  if (w.screen === 'playing' && !w.paused && !w.almanacOpen) {
-    if (inp.seedPressed >= 1 && inp.seedPressed <= 6) {
-      w.selectedSeed = CROP_ORDER[inp.seedPressed - 1];
-      w.tool = 'plant';
+  // E-KEY FIX (2026-12-02): the day-summary modal used to leave the game
+  // listening for E, so the button's own "[E]" hint ended ANOTHER day
+  // instead of dismissing the modal — and Esc paused the game behind it.
+  // While the modal is up it owns the keyboard: E / Enter / Space / Esc
+  // dismiss it, and no game key acts on the garden behind it.
+  if (optSummaryOpen) {
+    if (inp.endDayPressed || inp.startPressed || inp.dismissPressed || inp.pausePressed) {
+      optHideSummary();
     }
-    if (inp.waterPressed) w.tool = 'water';
-    if (inp.harvestPressed) w.tool = 'harvest';
-    if (inp.pullPressed) w.tool = 'pull';
-    if (inp.compostPressed) w.tool = 'compost';
-    if (inp.endDayPressed) api.endDay();
-    if (inp.clickPressed && inp.clickX !== null && inp.clickY !== null) {
-      handleClick(inp.clickX, inp.clickY);
+  } else {
+    if (inp.almanacPressed) {
+      if (w.almanacOpen) hideAlmanac();
+      else if (w.screen !== 'title') showAlmanac();
+    }
+    if (inp.pausePressed && w.screen === 'playing' && !w.almanacOpen) {
+      w.paused = !w.paused;
+      audio.clickSound();
+    }
+
+    if (w.screen === 'playing' && !w.paused && !w.almanacOpen) {
+      if (inp.seedPressed >= 1 && inp.seedPressed <= 6) {
+        w.selectedSeed = CROP_ORDER[inp.seedPressed - 1];
+        w.tool = 'plant';
+      }
+      if (inp.waterPressed) w.tool = 'water';
+      if (inp.harvestPressed) w.tool = 'harvest';
+      if (inp.pullPressed) w.tool = 'pull';
+      if (inp.compostPressed) w.tool = 'compost';
+      if (inp.endDayPressed) api.endDay();
+      if (inp.clickPressed && inp.clickX !== null && inp.clickY !== null) {
+        handleClick(inp.clickX, inp.clickY);
+      }
     }
   }
 
@@ -335,6 +420,8 @@ const optFeatTracker = createFeatTracker();
 const optCtx = { lastSell: 0 };
 let optPanelsShown = false;
 let optSummaryTimer = null;
+let optSummaryOpen = false; // the day-summary modal owns the keyboard while up (E-key fix)
+let optLastSummary = null; // { before, after, weatherToday } — re-rendered on language switch
 
 function optCountWhere(pred) {
   let n = 0;
@@ -381,6 +468,7 @@ optStyle.textContent = [
   '.opt-card .opt-lines b { color: #8a5a2e; }',
   '.opt-continue { margin-top: 16px; font-family: inherit; font-size: 16px; font-weight: bold; color: #fff;',
   '  background: #2f7d32; border: none; border-radius: 8px; padding: 10px 30px; cursor: pointer; }',
+  '.opt-hint { margin-top: 12px; font-size: 12px; color: #6b5a3a; line-height: 1.5; }',
   '@media (max-width: 1180px) { #opt-orders, #opt-feats { display: none !important; } }',
 ].join('\n');
 document.head.appendChild(optStyle);
@@ -403,6 +491,7 @@ const optSummaryEl = document.createElement('div');
 optSummaryEl.id = 'opt-summary';
 optSummaryEl.classList.add('hidden');
 optSummaryEl.innerHTML = '<div class="opt-card"><h2 id="opt-sum-title"></h2><div class="opt-lines" id="opt-sum-lines"></div>'
+  + '<div class="opt-hint" id="opt-sum-hint"></div>'
   + '<button class="opt-continue" id="opt-sum-close">CONTINUE → [E]</button></div>';
 document.body.appendChild(optSummaryEl);
 document.getElementById('opt-sum-close').addEventListener('click', () => optHideSummary());
@@ -415,7 +504,7 @@ optOrdersEl.addEventListener('click', (e) => {
   const paid = fulfilOrder(w, Number(btn.dataset.order));
   if (paid > 0) {
     audio.sellSound();
-    w.floaters.push({ x: 480, y: 300, text: `ORDER +${paid}c`, color: '#ffd23c', t: 0, life: 1.6 });
+    w.floaters.push({ x: 480, y: 300, text: t('f.order', { v: paid }), color: '#ffd23c', t: 0, life: 1.6 });
     optRenderOrders();
     optCheckFeats();
   }
@@ -423,33 +512,33 @@ optOrdersEl.addEventListener('click', (e) => {
 
 function optRenderOrders() {
   const board = w.orders;
-  let html = '<div class="opt-head">📋 VILLAGE ORDERS</div>'
-    + '<div class="opt-sub">The village pays a premium — fulfil from your harvest basket.</div>';
+  let html = `<div class="opt-head">${t('or.head')}</div>`
+    + `<div class="opt-sub">${t('or.sub')}</div>`;
   if (!board) {
-    html += '<div class="opt-order">Orders appear once you start planting.</div>';
+    html += `<div class="opt-order">${t('or.empty')}</div>`;
   } else {
     board.forEach((o, i) => {
       const c = CROPS[o.crop];
       const ok = canFulfilOrder(w, o);
       const btn = o.done
-        ? '<button class="opt-fulfil done" disabled>✓ DONE</button>'
-        : `<button class="opt-fulfil" data-order="${i}" ${ok ? '' : 'disabled'}>FULFIL</button>`;
+        ? `<button class="opt-fulfil done" disabled>${t('or.done')}</button>`
+        : `<button class="opt-fulfil" data-order="${i}" ${ok ? '' : 'disabled'}>${t('or.fulfil')}</button>`;
       const have = w.harvest[o.crop] || 0;
-      html += `<div class="opt-order"><span class="opt-crop" style="color:${c.color}">${o.qty}× ${c.name}</span>`
-        + `<br><span class="opt-pay">${o.payout}c · have ${have}/${o.qty}</span><br>${btn}</div>`;
+      html += `<div class="opt-order"><span class="opt-crop" style="color:${c.color}">${o.qty}× ${cropName(o.crop)}</span>`
+        + `<br><span class="opt-pay">${t('or.pay', { p: o.payout, h: have, q: o.qty })}</span><br>${btn}</div>`;
     });
-    html += `<div class="opt-foot">Fulfilled: <b>${w.ordersDone || 0}</b> · earned <b>${w.ordersEarned || 0}c</b></div>`;
+    html += `<div class="opt-foot">${t('or.foot', { n: w.ordersDone || 0, c: w.ordersEarned || 0 })}</div>`;
   }
   optOrdersEl.innerHTML = html;
 }
 
 function optRenderFeats() {
-  let html = '<div class="opt-head">🏆 GARDENER FEATS</div>'
-    + '<div class="opt-sub">Milestones pay coins the moment you earn them.</div>';
+  let html = `<div class="opt-head">${t('fe.head')}</div>`
+    + `<div class="opt-sub">${t('fe.sub')}</div>`;
   for (const f of FEATS) {
     const got = !!optFeatTracker.unlocked[f.id];
-    html += `<div class="opt-feat ${got ? 'unlocked' : 'locked'}">${got ? '★' : '○'} ${f.name} `
-      + `<span class="opt-rew">+${f.reward}c</span><br><span style="font-weight:normal;font-size:11px">${f.desc}</span></div>`;
+    html += `<div class="opt-feat ${got ? 'unlocked' : 'locked'}">${got ? '★' : '○'} ${featName(f.id)} `
+      + `<span class="opt-rew">+${f.reward}c</span><br><span style="font-weight:normal;font-size:11px">${featDesc(f.id)}</span></div>`;
   }
   optFeatsEl.innerHTML = html;
 }
@@ -466,33 +555,46 @@ function optCheckFeats() {
   const fresh = optFeatTracker.check(w, optCtx);
   for (const f of fresh) {
     audio.matureSound();
-    optShowToast(`🏆 FEAT: ${f.name} +${f.reward}c`);
+    optShowToast(t('to.feat', { n: featName(f.id), r: f.reward }));
   }
   if (fresh.length > 0) optRenderFeats();
 }
 
 function optHideSummary() {
   optSummaryEl.classList.add('hidden');
+  optSummaryOpen = false;
   if (optSummaryTimer) { clearTimeout(optSummaryTimer); optSummaryTimer = null; }
 }
 
-function optShowSummary(before, after, weatherToday) {
+// The modal says, in the player's language, that the DAY is over (not the
+// game), what happened overnight, and exactly how to continue — a big
+// button, a plain-language hint, and E / Enter / Space / Esc / click.
+function optRenderSummary() {
+  if (!optLastSummary) return;
+  const { before, after, weatherToday } = optLastSummary;
   const ripened = Math.max(0, after.mature - before.mature);
   const pestsIn = Math.max(0, after.pests - before.pests);
   const wilted = Math.max(0, after.wilted - before.wilted);
   const season = seasonFor(before.day);
-  const weatherLine = weatherToday === 'rain'
-    ? '🌧 Rain — the tank drank +40L and every plot drank.'
-    : weatherToday === 'heatwave'
-      ? '♨ Heatwave — the crops drank double water today.'
-      : `A ${weatherToday} day in the garden.`;
-  document.getElementById('opt-sum-title').textContent = `🌙 DAY ${before.day} DONE — ${season.name.toUpperCase()}`;
+  const weatherLine = weatherToday === 'rain' ? t('su.rain')
+    : weatherToday === 'heatwave' ? t('su.heat')
+    : t('b.sub', { w: weatherName(weatherToday) });
+  document.getElementById('opt-sum-title').textContent =
+    t('su.title', { d: before.day, s: seasonName(season.name).toUpperCase() });
   document.getElementById('opt-sum-lines').innerHTML =
     `<div>${weatherLine}</div>`
-    + `<div>🌱 Crops ripened overnight: <b>${ripened}</b> &nbsp;·&nbsp; 🐛 New pests: <b>${pestsIn}</b> &nbsp;·&nbsp; 🥀 Wilted: <b>${wilted}</b></div>`
-    + `<div>💧 Tank: <b>${before.tank}L → ${after.tank}L</b> &nbsp;·&nbsp; Energy restored: <b>12</b></div>`
-    + `<div>📋 Fresh village orders are posted for Day ${after.day}.</div>`;
+    + `<div>${t('su.ripe', { r: ripened, p: pestsIn, w: wilted })}</div>`
+    + `<div>${t('su.tank', { a: before.tank, b: after.tank })}</div>`
+    + `<div>${t('su.orders', { d: after.day })}</div>`;
+  document.getElementById('opt-sum-close').textContent = t('su.go', { d: after.day });
+  document.getElementById('opt-sum-hint').textContent = t('su.hint');
+}
+
+function optShowSummary(before, after, weatherToday) {
+  optLastSummary = { before, after, weatherToday };
+  optRenderSummary();
   optSummaryEl.classList.remove('hidden');
+  optSummaryOpen = true;
   if (optSummaryTimer) clearTimeout(optSummaryTimer);
   optSummaryTimer = setTimeout(optHideSummary, 8000);
 }
@@ -548,12 +650,12 @@ const optAlmanacObserver = new MutationObserver(() => {
   if (!rows || rows.querySelector('.opt-feats-block')) return;
   const block = document.createElement('div');
   block.className = 'opt-feats-block';
-  let html = '<div class="a-head">🏆 FEATS — milestones that pay coins</div>';
+  let html = `<div class="a-head">${t('al.feats')}</div>`;
   for (const f of FEATS) {
     const got = !!optFeatTracker.unlocked[f.id];
     html += `<div class="a-row"><span class="a-dot" style="background:${got ? '#d9a400' : '#9a8a6a'}"></span>`
-      + `<span class="a-name">${got ? '★' : '○'} ${f.name}</span>`
-      + `<span class="a-effect">${f.desc}</span>`
+      + `<span class="a-name">${got ? '★' : '○'} ${featName(f.id)}</span>`
+      + `<span class="a-effect">${featDesc(f.id)}</span>`
       + `<span class="a-count">+${f.reward}c</span></div>`;
   }
   block.innerHTML = html;
@@ -561,9 +663,7 @@ const optAlmanacObserver = new MutationObserver(() => {
 });
 optAlmanacObserver.observe(document.getElementById('almanac-rows'), { childList: true });
 
-// ---- title screen: name the new systems ------------------------------------
-const optVolumeLine = document.querySelector('.volume');
-if (optVolumeLine) optVolumeLine.textContent = '6 crops · 3 seasons · village orders · feats · 24 plots · 30 days to earn 600c';
+// ---- title screen: the volume line is set by applyLanguage ('ti.vol') ----
 
 // ---- screenshot staging: a finale that ends the day under the summary ------
 window.__shots.finale = function () {
@@ -596,10 +696,15 @@ window.__opt = {
   orders() { return (w.orders || []).map((o) => ({ crop: o.crop, qty: o.qty, payout: o.payout, done: o.done })); },
   feats() { return FEATS.map((f) => ({ id: f.id, name: f.name, unlocked: !!optFeatTracker.unlocked[f.id] })); },
   summaryVisible() { return !optSummaryEl.classList.contains('hidden'); },
+  summaryOpen() { return optSummaryOpen; },
+  lang() { return getLang(); },
 };
 
 optRenderOrders();
 optRenderFeats();
+
+// First paint in the player's language (saved choice, else browser locale).
+applyLanguage();
 
 // ---- optimisation round, second staged scene --------------------------------
 // finale2: four radishes fill the village's radish order on day 3, so the

@@ -15,6 +15,8 @@ export function createInput(canvas) {
     pausePressed: false,
     almanacPressed: false,
     mutePressed: false,
+    langPressed: false,
+    dismissPressed: false, // Space: dismisses the day-summary modal
     endDayPressed: false,
     waterPressed: false,
     harvestPressed: false,
@@ -34,12 +36,13 @@ export function createInput(canvas) {
   }
 
   function onKeyDown(e) {
-    if (e.code === 'Space') e.preventDefault();
+    if (e.code === 'Space') { e.preventDefault(); state.dismissPressed = true; }
     if (e.repeat) return;
     if (e.code === 'Enter') state.startPressed = true;
     if (e.code === 'KeyP' || e.code === 'Escape') state.pausePressed = true;
     if (e.code === 'KeyA') state.almanacPressed = true;
     if (e.code === 'KeyM') state.mutePressed = true;
+    if (e.code === 'KeyL') state.langPressed = true;
     if (e.code === 'KeyE') state.endDayPressed = true;
     if (e.code === 'KeyW') state.waterPressed = true;
     if (e.code === 'KeyH') state.harvestPressed = true;
@@ -89,6 +92,8 @@ export function createInput(canvas) {
       state.pausePressed = false;
       state.almanacPressed = false;
       state.mutePressed = false;
+      state.langPressed = false;
+      state.dismissPressed = false;
       state.endDayPressed = false;
       state.waterPressed = false;
       state.harvestPressed = false;

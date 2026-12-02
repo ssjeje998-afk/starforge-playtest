@@ -45,3 +45,11 @@ python3 verify.py
 - 本演示全部程序化绘制，**无外部素材、无联网**。
 - 以后要美术素材：只用 CC0 免费包当参考（见 `../assets-reference/`），**比赛提交的游戏素材必须自己重画，不能直接拷进去**。
 - 不要用来源不明、协议不明的图；不要把代理 URL、密钥、Token 写进任何文件。
+
+## 验收记录（2026-12-02）
+
+- `python3 verify.py`：**VERDICT: PASS，0 控制台报错**（标题屏 / 移动 / 吃星星涨分 / 超时结算 / 再来一把 / 撞陨石结算全过）。
+- 修掉的 bug：
+  1. Phaser 4 砍掉了 `this.input.keyboard.createCursorObjects()`（报 `is not a function`），改成 `addKeys('UP,DOWN,LEFT,RIGHT')`，取键名改为大写 `LEFT/RIGHT/UP/DOWN`。
+  2. 本机 playwright 包要 1255 版浏览器，缓存里只有 1248 版 headless shell：`verify.py` 用 `executable_path` 直接指到 1248 的 binary，不重新下载。
+- 截图在 `screenshots/`（本地用，不上传）。

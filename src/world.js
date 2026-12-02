@@ -4,10 +4,10 @@
 // Date.now() — everything advances from the dt the game loop hands in, and
 // all randomness comes from the seeded RNG, so a run is reproducible.
 
-import { CONFIG, METEOR_TYPES, METEOR_ORDER, POWERUP_TYPES, POWERUP_ORDER, WAVE_OBJECTIVES, BOONS, BOON_ORDER, BOON_REPEATABLES } from './config.js';
+import { CONFIG, DIFFICULTY, METEOR_TYPES, METEOR_ORDER, POWERUP_TYPES, POWERUP_ORDER, WAVE_OBJECTIVES, BOONS, BOON_ORDER, BOON_REPEATABLES, SYNERGIES, SYNERGY_ORDER } from './config.js';
 import { RNG } from './random.js';
 
-export { METEOR_TYPES, METEOR_ORDER, POWERUP_TYPES, POWERUP_ORDER, BOONS, BOON_ORDER };
+export { METEOR_TYPES, METEOR_ORDER, POWERUP_TYPES, POWERUP_ORDER, BOONS, BOON_ORDER, SYNERGIES, SYNERGY_ORDER, DIFFICULTY };
 
 /** How many more reds until the core melts down at the current heat. */
 export function redsUntilMeltdown(heat, flareActive) {
@@ -35,6 +35,7 @@ function freshState(seed) {
     screen: 'title', // 'title' | 'playing' | 'gameover'
     paused: false,
     bestiaryOpen: false,
+    panelOpen: false, // a DOM panel (forge shop / achievements) is open
     time: 0, // seconds since the run started (game clock, not wall clock)
 
     // Ship.
@@ -50,6 +51,19 @@ function freshState(seed) {
     bestCombo: 1,
     caughtTotal: 0,
     missedTotal: 0,
+    bossesBroken: 0, // bosses broken this run (scrap + achievements)
+    perfectWaves: 0, // perfect waves cleared this run
+
+    // Difficulty for this run ('easy' | 'normal' | 'hard'), set by
+    // setDifficulty before startRun. Meta upgrades (from applyMeta) are
+    // stored as levels; the helpers below read them.
+    difficulty: 'normal',
+    meta: null, // { hull, cool, magnet, scoop, vent } levels, or null
+
+    // Step-by-step tutorial (wave 1 only, first run): 0 catch a red,
+    // 1 catch a blue, 2 press Space to vent, 3 let a gray sail past.
+    tutorial: { active: false, step: 0, done: false },
+    hitStopT: 0, // >0 while a hit-stop freeze is running (game feel)
 
     // Entities.
     meteorites: [],
@@ -69,12 +83,24 @@ function freshState(seed) {
     waveClearT: 0, // >0 while the wave-clear banner is showing
     intermission: false,
 
-    // Forge Warden boss (every 5th wave): null, or { hp, maxHp, x, dir,
-    // dropTimer, dropCount }. Only caught volatile cores dent its armor.
+    // Furnace chain: consecutive catches of the same colour. A different
+    // colour starts a new chain; a miss (or a lost life) breaks it.
+    chainColor: null,
+    chainLen: 0,
+    lastCatchId: null, // meteorite id of the previous catch (thermal swap)
+    lastCatchT: -99,
+    feverT: 0, // >0 while FURNACE FEVER doubles all points
+
+    // Forge Warden boss (every 5th wave): null, or { kind, hp, maxHp, x, y,
+    // dir, t, dropTimer, dropCount }. kind is 'warden' (waves 5, 15, 25...)
+    // or 'serpent' (waves 10, 20, 30...). Only the boss's weak meteorite
+    // dents its armor: purple for the Warden, gold for the Serpent.
     boss: null,
     // Between-wave draft: null, or an array of 3 boon ids to choose from.
     draft: null,
     boons: {}, // boon id -> true (owned this run)
+    synergies: {}, // synergy id -> true (forged this run)
+    freeMissUsed: false, // SKY REAPER: one forgiven miss per wave
     catchDx: CONFIG.CATCH_DX, // horizontal catch half-window (WIDE NET widens)
     missedAtWaveStart: 0, // missedTotal when this wave began (perfect wave)
     nextLifeAt: CONFIG.LIFE_MILESTONE, // next score that earns a bonus life
@@ -105,6 +131,19 @@ function freshState(seed) {
   return { state, rng };
 }
 
+/** Which synergy (if any) would forging boon `id` complete, given the
+    boons and synergies already owned? Pure helper so the draft screen can
+    tag the card that unlocks a synergy. */
+export function wouldSynergizeFor(boons, synergies, id) {
+  for (const sid of SYNERGY_ORDER) {
+    if (synergies && synergies[sid]) continue;
+    const def = SYNERGIES[sid];
+    if (!def.needs.includes(id)) continue;
+    if (def.needs.every((b) => b === id || (boons && boons[b]))) return sid;
+  }
+  return null;
+}
+
 export function createWorld(seed) {
   let { state: world, rng } = freshState(seed);
 
@@ -126,18 +165,20 @@ export function createWorld(seed) {
   }
 
   function spawnMeteorite() {
-    // While the Warden is up, volatile cores rain more often: they are the
-    // only thing that dents its armor, so the boss must stay beatable.
+    // While a boss is up, its weak meteorite rains more often: the boss
+    // must stay beatable (purple for the Warden, gold for the Serpent).
     const table = METEOR_ORDER.map((id) => ({
       key: id,
-      weight: (id === 'purple' && world.boss)
+      weight: (id === 'purple' && world.boss && world.boss.kind === 'warden')
         ? CONFIG.BOSS_PURPLE_WEIGHT
-        : METEOR_TYPES[id].weight,
+        : (id === 'gold' && world.boss && world.boss.kind === 'serpent')
+          ? CONFIG.SERPENT_GOLD_WEIGHT
+          : METEOR_TYPES[id].weight,
     }));
     const id = rng.weighted(table);
     const type = METEOR_TYPES[id];
-    const speed = CONFIG.FALL_BASE_SPEED + (world.wave - 1) * CONFIG.FALL_PER_WAVE
-      + rng.range(0, CONFIG.FALL_VARIANCE);
+    const speed = (CONFIG.FALL_BASE_SPEED + (world.wave - 1) * CONFIG.FALL_PER_WAVE
+      + rng.range(0, CONFIG.FALL_VARIANCE)) * diff().fall;
     world.meteorites.push({
       id, x: rng.range(30, CONFIG.WIDTH - 30), y: -24,
       vy: speed, r: CONFIG.METEOR_RADIUS + rng.range(-2, 4),
@@ -166,18 +207,76 @@ export function createWorld(seed) {
   }
 
   function heatFor(id) {
-    if (id === 'red' && world.flare === 'active') return CONFIG.HEAT_RED_FLARE;
+    let h;
+    if (id === 'red' && world.flare === 'active') h = CONFIG.HEAT_RED_FLARE;
     // COOLANT PLATING: blue cools harder.
-    if (id === 'blue' && world.boons.cool) return CONFIG.HEAT_BLUE - 4;
-    return METEOR_TYPES[id].heat;
+    else if (id === 'blue' && world.boons.cool) h = CONFIG.HEAT_BLUE - 4;
+    else h = METEOR_TYPES[id].heat;
+    // Difficulty scales how fast the core heats (and cools).
+    return Math.round(h * diff().heat);
   }
 
   function ventCooling() {
     return world.boons.cool ? CONFIG.VENT_COOLING - 10 : CONFIG.VENT_COOLING;
   }
 
+  function ventCooldownMax() {
+    // VENT CAPACITOR: the vent cools down faster.
+    return Math.max(2, CONFIG.VENT_COOLDOWN - ((world.meta && world.meta.vent) || 0));
+  }
+
   function comboStep() {
+    // CRYO OVERDRIVE: the combo climbs every 2 catches.
+    if (world.synergies.cryo) return 2;
     return world.boons.overdrive ? CONFIG.COMBO_STEP - 1 : CONFIG.COMBO_STEP;
+  }
+
+  /** Difficulty table for this run. */
+  function diff() {
+    return DIFFICULTY[world.difficulty] || DIFFICULTY.normal;
+  }
+
+  /** Set the difficulty for the next run ('easy' | 'normal' | 'hard'). */
+  function setDifficulty(d) {
+    if (DIFFICULTY[d]) world.difficulty = d;
+  }
+
+  /** Apply permanent forge upgrades (from meta.js) to a fresh run:
+      extra starting lives, cooler starting heat, wider catch window.
+      Magnet radius and vent cooldown read world.meta live. */
+  function applyMeta(meta) {
+    if (!meta || !meta.upgrades) return;
+    const u = meta.upgrades;
+    world.meta = {
+      hull: u.hull || 0, cool: u.cool || 0, magnet: u.magnet || 0,
+      scoop: u.scoop || 0, vent: u.vent || 0,
+    };
+    world.lives = Math.min(CONFIG.LIVES_MAX, CONFIG.LIVES_START + world.meta.hull);
+    world.heat = Math.max(0, CONFIG.HEAT_START - 10 * world.meta.cool);
+    world.catchDx = CONFIG.CATCH_DX + 6 * world.meta.scoop;
+  }
+
+  /** Chain bonus multiplier for a chain of this length (1 = no bonus). */
+  function chainMultiplier(len) {
+    if (len >= 8) return CONFIG.CHAIN_TIER_8;
+    if (len >= 5) return CONFIG.CHAIN_TIER_5;
+    if (len >= 3) return CONFIG.CHAIN_TIER_3;
+    return 1;
+  }
+
+  /** Magnet pull radius: TRACTOR FIELD doubles it; MAGNET COILS add +40/level. */
+  function magnetRadius() {
+    const base = world.synergies.tractor ? 280 : 170;
+    return base + 40 * ((world.meta && world.meta.magnet) || 0);
+  }
+
+  /** Graze window / bonus: PHANTOM HULL widens the window and pays more. */
+  function grazeBand() {
+    return world.synergies.phantom ? 150 : CONFIG.GRAZE_BAND;
+  }
+
+  function grazeBonus() {
+    return world.synergies.phantom ? 40 : CONFIG.GRAZE_BONUS;
   }
 
   // ---- public actions ----------------------------------------------------
@@ -195,22 +294,66 @@ export function createWorld(seed) {
   }
 
   function vent() {
-    if (world.screen !== 'playing' || world.paused || world.bestiaryOpen) return;
+    if (world.screen !== 'playing' || world.paused || world.bestiaryOpen || world.panelOpen) return;
     if (world.ventCooldown > 0) return;
     const cooling = ventCooling();
     world.heat = Math.max(0, world.heat + cooling);
-    world.ventCooldown = CONFIG.VENT_COOLDOWN;
+    world.ventCooldown = ventCooldownMax();
     burst(world.shipX, CONFIG.SHIP_Y - 10, '#7de3ff', 18, 160);
     addFloater(world.shipX, CONFIG.SHIP_Y - 44, `VENT ${cooling} HEAT`, '#7de3ff');
     world.events.push({ type: 'vent' });
+    // Tutorial step 3: press Space to vent.
+    if (world.tutorial.active && world.tutorial.step === 2) {
+      world.tutorial.step = 3;
+      world.events.push({ type: 'tutorial', step: 3 });
+    }
   }
 
   function applyCatch(m) {
     const type = METEOR_TYPES[m.id];
+    // Furnace chain: same colour in a row builds a chain (a different
+    // colour starts a new chain of 1). Chain tiers pay a bonus on every
+    // catch while the chain holds.
+    if (world.chainColor === m.id) world.chainLen += 1;
+    else { world.chainColor = m.id; world.chainLen = 1; }
+    const chainMult = chainMultiplier(world.chainLen);
+    // Chain tier-ups burst with light at the ship (game feel).
+    if (world.chainLen === 3 || world.chainLen === 5 || world.chainLen === 8) {
+      burst(world.shipX, CONFIG.SHIP_Y - 10, type.glow, 16, 200);
+    }
+    // A chain of 8 ignites FURNACE FEVER: double points for 10 seconds.
+    if (world.chainLen === 8 && world.feverT <= 0) {
+      world.feverT = CONFIG.FEVER_DURATION;
+      burst(world.shipX, CONFIG.SHIP_Y - 10, '#ffd23c', 30, 280);
+      world.banner = {
+        text: '🔥 FURNACE FEVER! 🔥',
+        sub: `Chain ×8 — every point DOUBLED for ${CONFIG.FEVER_DURATION}s!`,
+        t: 0, life: 2.0,
+      };
+      world.events.push({ type: 'fever' });
+    }
+    // Thermal swap: a blue right after a red (or a red right after a blue)
+    // pays a bonus and cools a little extra — the core loop's hot/cold
+    // tension, rewarded.
+    let swapBonus = 0;
+    if (world.lastCatchId !== null && world.time - world.lastCatchT <= CONFIG.SWAP_WINDOW
+      && ((world.lastCatchId === 'red' && m.id === 'blue')
+        || (world.lastCatchId === 'blue' && m.id === 'red'))) {
+      swapBonus = CONFIG.SWAP_BONUS;
+      world.heat = Math.max(0, world.heat + CONFIG.SWAP_HEAT);
+      addFloater(m.x, m.y - 38, `THERMAL SWAP +${swapBonus}`, '#7de3ff');
+      world.events.push({ type: 'swap' });
+    }
+    world.lastCatchId = m.id;
+    world.lastCatchT = world.time;
+
     const mult = world.multiplier * (world.doubleT > 0 ? 2 : 1);
-    const gained = type.points * mult;
+    const feverMult = world.feverT > 0 ? 2 : 1;
+    const gained = Math.round(type.points * mult * chainMult * feverMult) + swapBonus;
     world.score += gained;
     world.heat = Math.min(CONFIG.HEAT_MAX, Math.max(0, world.heat + heatFor(m.id)));
+    // Game feel: a gold catch lands with a tiny hit-stop freeze.
+    if (m.id === 'gold') world.hitStopT = Math.max(world.hitStopT, 0.04);
     world.streak += 1;
     world.multiplier = Math.min(CONFIG.COMBO_MAX, 1 + Math.floor(world.streak / comboStep()));
     world.bestCombo = Math.max(world.bestCombo, world.multiplier);
@@ -220,11 +363,24 @@ export function createWorld(seed) {
     const heatTxt = heatFor(m.id) > 0 ? `+${heatFor(m.id)} HEAT` : `${heatFor(m.id)} HEAT`;
     addFloater(m.x, m.y - 18, `+${gained}`, type.glow);
     addFloater(m.x, m.y + 2, heatTxt, heatFor(m.id) > 0 ? '#ff8a3c' : '#7de3ff');
+    if (world.chainLen >= 3) {
+      addFloater(m.x, m.y + 22, `CHAIN ×${world.chainLen} +${Math.round((chainMult - 1) * 100)}%`, '#ffd23c');
+    }
+    // Tutorial steps 1-2: catch a red, then a blue.
+    if (world.tutorial.active && !world.tutorial.done) {
+      if (world.tutorial.step === 0 && m.id === 'red') {
+        world.tutorial.step = 1;
+        world.events.push({ type: 'tutorial', step: 1 });
+      } else if (world.tutorial.step === 1 && m.id === 'blue') {
+        world.tutorial.step = 2;
+        world.events.push({ type: 'tutorial', step: 2 });
+      }
+    }
     if (world.objective.kind === m.id || world.objective.kind === 'any') {
       world.objective.progress += 1;
     }
-    // A caught volatile core dents the Warden's armor while it is up.
-    if (m.id === 'purple' && world.boss) bossHit(m);
+    // A caught weak meteorite dents the boss's armor while it is up.
+    if (world.boss) bossHit(m);
     world.events.push({ type: 'catch', kind: m.id, multiplier: world.multiplier });
     // Bonus life every 10,000 points.
     if (world.score >= world.nextLifeAt) {
@@ -243,8 +399,18 @@ export function createWorld(seed) {
     // Only catchable meteorites cost the combo when missed. Slag sailing
     // past is a successful dodge.
     if (m.id === 'gray') return;
+    // SKY REAPER: the first missed catchable each wave is forgiven —
+    // streak, chain and perfect wave all survive.
+    if (world.synergies.reaper && !world.freeMissUsed) {
+      world.freeMissUsed = true;
+      addFloater(m.x, CONFIG.HEIGHT - 130, 'SKY REAPER — miss forgiven!', '#ffd23c');
+      world.events.push({ type: 'reaper' });
+      return;
+    }
     world.streak = 0;
     world.multiplier = 1;
+    world.chainColor = null;
+    world.chainLen = 0;
     world.missedTotal += 1;
     addFloater(m.x, CONFIG.HEIGHT - 130, 'MISSED', '#9aa3ad');
     world.events.push({ type: 'miss', kind: m.id });
@@ -255,6 +421,8 @@ export function createWorld(seed) {
     world.lives -= 1;
     world.streak = 0;
     world.multiplier = 1;
+    world.chainColor = null;
+    world.chainLen = 0;
     world.invulnT = CONFIG.INVULN_TIME;
     world.shakeT = CONFIG.SHAKE_TIME;
     burst(world.shipX, CONFIG.SHIP_Y, '#ff4d2e', 26, 220);
@@ -270,6 +438,10 @@ export function createWorld(seed) {
       world.intermission = true;
       world.waveClearT = CONFIG.WAVE_CLEAR_PAUSE;
       const perfect = world.missedTotal === world.missedAtWaveStart;
+      if (perfect) {
+        world.perfectWaves += 1;
+        world.events.push({ type: 'perfectwave', wave: world.wave });
+      }
       const bonus = CONFIG.WAVE_CLEAR_BONUS * world.wave
         + (perfect ? CONFIG.PERFECT_WAVE_BONUS : 0);
       world.score += bonus;
@@ -285,70 +457,107 @@ export function createWorld(seed) {
     }
   }
 
-  // ---- Forge Warden boss ---------------------------------------------------
+  // ---- bosses ---------------------------------------------------------------
 
   function isBossWave(wave) {
     return wave % CONFIG.BOSS_EVERY === 0;
   }
 
-  function startBoss() {
+  /** Which boss guards this wave: the Warden on 5/15/25..., the Serpent
+      on 10/20/30... — the two bosses alternate. */
+  function bossKindFor(wave) {
+    return wave % (CONFIG.BOSS_EVERY * 2) === 0 ? 'serpent' : 'warden';
+  }
+
+  function bossName(kind) {
+    return kind === 'serpent' ? 'CINDER SERPENT' : 'FORGE WARDEN';
+  }
+
+  function bossWeak(kind) {
+    return kind === 'serpent' ? 'gold' : 'purple';
+  }
+
+  function bossWeakName(kind) {
+    return kind === 'serpent' ? 'GOLD meteorites' : 'PURPLE volatile cores';
+  }
+
+  function startBoss(kind) {
+    const isSerpent = kind === 'serpent';
+    const baseHp = isSerpent ? CONFIG.SERPENT_HP : CONFIG.BOSS_HP;
+    const hp = Math.max(1, baseHp + diff().bossHp);
     world.boss = {
-      hp: CONFIG.BOSS_HP, maxHp: CONFIG.BOSS_HP,
-      x: CONFIG.WIDTH / 2, dir: 1, dropTimer: CONFIG.BOSS_DROP_EVERY, dropCount: 0,
+      kind,
+      hp, maxHp: hp,
+      x: CONFIG.WIDTH / 2,
+      y: isSerpent ? CONFIG.SERPENT_Y : CONFIG.BOSS_Y,
+      dir: 1, t: 0,
+      dropTimer: isSerpent ? CONFIG.SERPENT_DROP_EVERY : CONFIG.BOSS_DROP_EVERY,
+      dropCount: 0,
     };
     world.objective = {
       kind: 'boss',
-      target: CONFIG.BOSS_HP,
+      target: world.boss.hp,
       progress: 0,
-      label: `Break the Forge Warden 0/${CONFIG.BOSS_HP}`,
+      label: `Break the ${bossName(kind)} 0/${world.boss.hp}`,
     };
     world.banner = {
-      text: '⚠ FORGE WARDEN ⚠',
-      sub: 'A giant slag beast guards the furnace — catch PURPLE volatile cores to break its armor!',
+      text: isSerpent ? '🐍 CINDER SERPENT 🐍' : '⚠ FORGE WARDEN ⚠',
+      sub: isSerpent
+        ? 'A fire-serpent coils above the furnace — catch GOLD meteorites to break it!'
+        : 'A giant slag beast guards the furnace — catch PURPLE volatile cores to break its armor!',
       t: 0, life: 2.6,
     };
-    world.events.push({ type: 'bosswave', wave: world.wave });
+    world.events.push({ type: 'bosswave', wave: world.wave, kind });
   }
 
   function bossHit(m) {
     const boss = world.boss;
     if (!boss) return;
+    // Only the boss's weak meteorite dents its armor.
+    if (m.id !== bossWeak(boss.kind)) return;
     boss.hp -= 1;
     world.objective.progress += 1;
-    burst(m.x, m.y, '#d68dff', 16, 180);
-    addFloater(boss.x, CONFIG.BOSS_Y + 62, 'WARDEN HIT!', '#d68dff');
-    burst(boss.x, CONFIG.BOSS_Y, '#b44dff', 12, 150);
-    world.events.push({ type: 'bosshit', hp: boss.hp });
+    const glow = boss.kind === 'serpent' ? '#ffd23c' : '#d68dff';
+    burst(m.x, m.y, glow, 16, 180);
+    addFloater(boss.x, (boss.y || CONFIG.BOSS_Y) + 62, `${bossName(boss.kind)} HIT!`, glow);
+    burst(boss.x, boss.y || CONFIG.BOSS_Y, glow, 12, 150);
+    world.shakeT = Math.max(world.shakeT, 0.12);
+    world.events.push({ type: 'bosshit', hp: boss.hp, kind: boss.kind });
     if (boss.hp <= 0) bossBreak();
   }
 
   function bossBreak() {
     const boss = world.boss;
+    const isSerpent = boss.kind === 'serpent';
+    const score = isSerpent ? CONFIG.SERPENT_SCORE : CONFIG.BOSS_SCORE;
+    const by = boss.y || CONFIG.BOSS_Y;
     world.boss = null;
-    world.score += CONFIG.BOSS_SCORE;
-    burst(boss.x, CONFIG.BOSS_Y, '#ffd23c', 40, 320);
-    burst(boss.x, CONFIG.BOSS_Y, '#b44dff', 30, 260);
-    // The wreck showers gold and coolant.
-    for (let i = 0; i < 5; i++) {
-      world.meteorites.push({
-        id: 'gold', x: rng.range(60, CONFIG.WIDTH - 60), y: CONFIG.BOSS_Y + rng.range(0, 60),
-        vy: 120, r: CONFIG.METEOR_RADIUS, rot: rng.range(0, Math.PI * 2),
-        spin: rng.range(-1, 1), wobble: rng.range(0, Math.PI * 2),
-      });
-    }
-    for (let i = 0; i < 3; i++) {
-      world.meteorites.push({
-        id: 'blue', x: rng.range(60, CONFIG.WIDTH - 60), y: CONFIG.BOSS_Y + rng.range(0, 60),
-        vy: 120, r: CONFIG.METEOR_RADIUS, rot: rng.range(0, Math.PI * 2),
-        spin: rng.range(-1, 1), wobble: rng.range(0, Math.PI * 2),
-      });
+    world.score += score;
+    world.bossesBroken += 1;
+    world.hitStopT = 0.12; // hit-stop: the break lands with a freeze-frame
+    world.shakeT = Math.max(world.shakeT, 0.3);
+    burst(boss.x, by, '#ffd23c', 40, 320);
+    burst(boss.x, by, isSerpent ? '#ff7a2e' : '#b44dff', 30, 260);
+    // The wreck showers loot: the Warden drops gold + coolant, the
+    // Serpent drops emeralds + gold.
+    const shower = isSerpent
+      ? [{ id: 'green', n: 5 }, { id: 'gold', n: 3 }]
+      : [{ id: 'gold', n: 5 }, { id: 'blue', n: 3 }];
+    for (const s of shower) {
+      for (let i = 0; i < s.n; i++) {
+        world.meteorites.push({
+          id: s.id, x: rng.range(60, CONFIG.WIDTH - 60), y: by + rng.range(0, 60),
+          vy: 120, r: CONFIG.METEOR_RADIUS, rot: rng.range(0, Math.PI * 2),
+          spin: rng.range(-1, 1), wobble: rng.range(0, Math.PI * 2),
+        });
+      }
     }
     world.banner = {
-      text: 'WARDEN BROKEN!',
-      sub: `+${CONFIG.BOSS_SCORE} points — the furnace is yours again`,
+      text: `${bossName(boss.kind)} BROKEN!`,
+      sub: `+${score} points — the furnace is yours again`,
       t: 0, life: 2.2,
     };
-    world.events.push({ type: 'bossbreak', wave: world.wave });
+    world.events.push({ type: 'bossbreak', wave: world.wave, kind: boss.kind });
     checkObjective();
   }
 
@@ -356,6 +565,25 @@ export function createWorld(seed) {
     const boss = world.boss;
     if (!boss) return;
     boss.dropCount += 1;
+    if (boss.kind === 'serpent') {
+      // The Serpent sheds a mixed ember trail; every 3rd trail carries
+      // a gold — the very thing that breaks it.
+      const every3rd = boss.dropCount % 3 === 0;
+      const drops = [
+        { id: 'red', dx: -60 }, { id: 'blue', dx: 0 },
+        { id: every3rd ? 'gold' : 'gray', dx: 60 },
+      ];
+      for (const d of drops) {
+        world.meteorites.push({
+          id: d.id, x: Math.max(30, Math.min(CONFIG.WIDTH - 30, boss.x + d.dx)),
+          y: (boss.y || CONFIG.SERPENT_Y) + 46,
+          vy: CONFIG.FALL_BASE_SPEED + 40, r: CONFIG.METEOR_RADIUS,
+          rot: rng.range(0, Math.PI * 2), spin: rng.range(-1, 1),
+          wobble: rng.range(0, Math.PI * 2),
+        });
+      }
+      return;
+    }
     const every4th = boss.dropCount % 4 === 0;
     const drops = [
       { id: 'gray', dx: -70 }, { id: 'gray', dx: 70 },
@@ -414,13 +642,42 @@ export function createWorld(seed) {
     }
     burst(world.shipX, CONFIG.SHIP_Y - 10, def.color, 18, 170);
     world.events.push({ type: 'draftpick', boon: id });
+    checkSynergies();
     nextWave();
+  }
+
+  // ---- forge synergies -----------------------------------------------------
+
+  /** After a draft pick, forge every synergy whose two boons are now owned. */
+  function checkSynergies() {
+    for (const id of SYNERGY_ORDER) {
+      if (world.synergies[id]) continue;
+      const def = SYNERGIES[id];
+      if (!def.needs.every((b) => world.boons[b])) continue;
+      world.synergies[id] = true;
+      if (id === 'tractor') world.catchDx = CONFIG.CATCH_DX_TRACTOR;
+      world.banner = {
+        text: `⚡ SYNERGY FORGED: ${def.name}! ⚡`,
+        sub: def.blurb,
+        t: 0, life: 2.4,
+      };
+      burst(world.shipX, CONFIG.SHIP_Y - 10, def.color, 26, 220);
+      addFloater(world.shipX, CONFIG.SHIP_Y - 64, `⚡ ${def.name} FORGED!`, def.color);
+      world.events.push({ type: 'synergy', synergy: id });
+    }
+  }
+
+  /** Which synergy (if any) would forging boon `id` complete? Used by the
+      draft screen to tag the card that unlocks a synergy. */
+  function wouldSynergize(id) {
+    return wouldSynergizeFor(world.boons, world.synergies, id);
   }
 
   function checkMeltdown() {
     if (world.heat >= CONFIG.HEAT_MAX) {
       world.heat = CONFIG.HEAT_MELTDOWN_RESET;
       world.meltdownFlash = 0.6;
+      world.hitStopT = 0.1;
       world.shakeT = CONFIG.SHAKE_TIME;
       world.banner = { text: 'CORE MELTDOWN!', sub: 'Emergency vent — 1 life lost', t: 0, life: 1.8 };
       world.events.push({ type: 'meltdown' });
@@ -433,10 +690,12 @@ export function createWorld(seed) {
     world.missedAtWaveStart = world.missedTotal;
     world.intermission = false;
     world.meteorites.length = 0;
+    // SKY REAPER: the forgiven miss refreshes every wave.
+    world.freeMissUsed = false;
     // AEGIS PLATING: every wave starts with a shield up.
     if (world.boons.aegis) world.shield = true;
     if (isBossWave(world.wave)) {
-      startBoss();
+      startBoss(bossKindFor(world.wave));
     } else {
       world.objective = makeObjective(world.wave);
       world.banner = { text: `WAVE ${world.wave}`, sub: world.objective.label, t: 0, life: 2.2 };
@@ -474,9 +733,18 @@ export function createWorld(seed) {
     world.time += dt;
 
     if (world.screen !== 'playing') return;
-    if (world.paused || world.bestiaryOpen) return;
+    if (world.paused || world.bestiaryOpen || world.panelOpen) return;
     // The draft pauses the run: the player is choosing a forge boon.
     if (world.draft) {
+      updateParticles(dt);
+      updateFloaters(dt);
+      return;
+    }
+
+    // Hit-stop: a brief freeze-frame after a big hit (boss break,
+    // meltdown, gold catch). Particles and floaters still drift.
+    if (world.hitStopT > 0) {
+      world.hitStopT -= dt;
       updateParticles(dt);
       updateFloaters(dt);
       return;
@@ -488,6 +756,7 @@ export function createWorld(seed) {
     world.magnetT = Math.max(0, world.magnetT - dt);
     world.slowT = Math.max(0, world.slowT - dt);
     world.doubleT = Math.max(0, world.doubleT - dt);
+    world.feverT = Math.max(0, world.feverT - dt);
     world.shakeT = Math.max(0, world.shakeT - dt);
     world.meltdownFlash = Math.max(0, world.meltdownFlash - dt);
     world.guidanceT = Math.max(0, world.guidanceT - dt);
@@ -505,16 +774,26 @@ export function createWorld(seed) {
       return;
     }
 
-    // The Forge Warden sweeps the top of the screen and rains slag.
+    // The boss sweeps the top of the screen and rains meteorites. The
+    // Warden lumbers side to side; the Serpent slithers in a sine wave,
+    // faster and lower.
     if (world.boss) {
       const boss = world.boss;
-      boss.x += boss.dir * CONFIG.BOSS_SWEEP_SPEED * dt;
-      if (boss.x < 120) { boss.x = 120; boss.dir = 1; }
-      if (boss.x > CONFIG.WIDTH - 120) { boss.x = CONFIG.WIDTH - 120; boss.dir = -1; }
+      const isSerpent = boss.kind === 'serpent';
+      const speed = isSerpent ? CONFIG.SERPENT_SWEEP_SPEED : CONFIG.BOSS_SWEEP_SPEED;
+      const edge = isSerpent ? 100 : 120;
+      boss.t += dt;
+      boss.x += boss.dir * speed * dt;
+      if (boss.x < edge) { boss.x = edge; boss.dir = 1; }
+      if (boss.x > CONFIG.WIDTH - edge) { boss.x = CONFIG.WIDTH - edge; boss.dir = -1; }
+      if (isSerpent) {
+        boss.y = CONFIG.SERPENT_Y + Math.sin(boss.t * 2.2) * 45;
+      }
       boss.dropTimer -= dt;
       if (boss.dropTimer <= 0) {
         bossDropSpread();
-        boss.dropTimer = CONFIG.BOSS_DROP_EVERY * rng.range(0.85, 1.15);
+        const every = isSerpent ? CONFIG.SERPENT_DROP_EVERY : CONFIG.BOSS_DROP_EVERY;
+        boss.dropTimer = every * rng.range(0.85, 1.15);
       }
     }
 
@@ -562,7 +841,7 @@ export function createWorld(seed) {
       const interval = Math.max(
         CONFIG.SPAWN_MIN_INTERVAL,
         CONFIG.SPAWN_BASE_INTERVAL - (world.wave - 1) * CONFIG.SPAWN_PER_WAVE,
-      );
+      ) * diff().spawn;
       world.spawnTimer = interval * rng.range(0.75, 1.25);
     }
     world.powerTimer -= dt;
@@ -587,7 +866,8 @@ export function createWorld(seed) {
       // MAGNET HEART: nearby meteorites always drift a little toward the ship.
       if (world.boons.magnet && m.id !== 'gray') {
         const dx = world.shipX - m.x;
-        if (Math.abs(dx) < 170) m.x += Math.max(-90 * dt, Math.min(90 * dt, dx * 1.5 * dt));
+        const radius = magnetRadius();
+        if (Math.abs(dx) < radius) m.x += Math.max(-90 * dt, Math.min(90 * dt, dx * 1.5 * dt));
       }
       const dx = Math.abs(m.x - world.shipX);
       const dy = Math.abs(m.y - catchY);
@@ -608,15 +888,28 @@ export function createWorld(seed) {
         }
         continue;
       }
-      // Graze: slag that brushes past the ship without hitting pays +25.
+      // Graze: slag that brushes past the ship without hitting pays.
       if (m.id === 'gray' && !m.grazed && m.y > catchY + CONFIG.CATCH_DY
-        && m.y < catchY + 90 && dx < CONFIG.GRAZE_BAND) {
+        && m.y < catchY + 90 && dx < grazeBand()) {
         m.grazed = true;
-        world.score += CONFIG.GRAZE_BONUS;
-        addFloater(m.x, m.y - 18, `GRAZE +${CONFIG.GRAZE_BONUS}`, '#7de3ff');
+        world.score += grazeBonus();
+        addFloater(m.x, m.y - 18, `GRAZE +${grazeBonus()}`, '#7de3ff');
         world.events.push({ type: 'graze' });
       }
       if (m.y > CONFIG.HEIGHT - CONFIG.FURNACE_HEIGHT + 10) {
+        // Tutorial step 4: let a gray slag sail past untouched.
+        if (m.id === 'gray' && world.tutorial.active && !world.tutorial.done
+          && world.tutorial.step === 3) {
+          world.tutorial.step = 4;
+          world.tutorial.done = true;
+          world.tutorial.active = false;
+          world.banner = {
+            text: 'TUTORIAL COMPLETE!',
+            sub: 'You know the forge now — catch red, cool with blue, vent with Space.',
+            t: 0, life: 2.4,
+          };
+          world.events.push({ type: 'tutorialdone' });
+        }
         applyMiss(m);
         world.meteorites.splice(i, 1);
       }
@@ -676,7 +969,14 @@ export function createWorld(seed) {
     loseLife,
     openDraft,
     applyDraft,
+    applyMeta,
+    setDifficulty,
     takeEvents,
+    wouldSynergize,
+    chainMultiplier,
+    bossKindFor,
+    bossName,
+    bossWeakName,
     redsUntilMeltdown: () => redsUntilMeltdown(world.heat, world.flare === 'active'),
   };
 }

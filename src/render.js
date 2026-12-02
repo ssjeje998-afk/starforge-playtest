@@ -3,9 +3,9 @@
 // meteorites, power-ups, particles, HUD and banners. Reads the world state
 // and draws it; it never mutates game state.
 
-import { CONFIG, METEOR_TYPES, METEOR_ORDER, POWERUP_TYPES, BOONS } from './config.js';
+import { CONFIG, DIFFICULTY, METEOR_TYPES, METEOR_ORDER, POWERUP_TYPES, BOONS, SYNERGIES } from './config.js';
 import { mulberry32 } from './random.js';
-import { redsUntilMeltdown } from './world.js';
+import { redsUntilMeltdown, wouldSynergizeFor } from './world.js';
 import { sprites, spriteReady } from './sprites.js';
 
 // Ship tilt: the hull banks into the turn. Render-only state.
@@ -340,9 +340,81 @@ function drawMeteorite(ctx, m) {
 
 // The Forge Warden: a giant spiky slag beast with a glowing purple core.
 // The core shrinks as it takes hits, so its remaining HP reads at a glance.
+// The Cinder Serpent: a segmented fire-serpent slithering in a sine wave.
+// Drawn procedurally (glowing segments trailing the head) so it reads
+// clearly apart from the Warden's single spiky body.
+function drawSerpent(ctx, w) {
+  const b = w.boss;
+  if (!b || b.kind !== 'serpent') return;
+  const y = b.y || CONFIG.SERPENT_Y;
+  const segN = 10;
+  ctx.save();
+  // Body segments, trailing behind the head along the sine path.
+  for (let i = segN - 1; i >= 0; i--) {
+    const sx = b.x - b.dir * i * 26;
+    const sy = y + Math.sin(b.t * 2.2 - i * 0.55) * 42;
+    const r = 10 + (segN - i) * 1.1;
+    ctx.fillStyle = i % 2 === 0 ? '#ff7a2e' : '#ff2e2e';
+    ctx.shadowColor = '#ff5a1e';
+    ctx.shadowBlur = 14;
+    ctx.beginPath();
+    ctx.arc(sx, sy, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = 'rgba(255, 210, 60, 0.85)';
+    ctx.beginPath();
+    ctx.arc(sx, sy, r * 0.35, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // Head: bigger, with eyes and a gold weak-point glint.
+  ctx.fillStyle = '#ff5a1e';
+  ctx.shadowColor = '#ff8a3c';
+  ctx.shadowBlur = 22;
+  ctx.beginPath();
+  ctx.arc(b.x, y, 24, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  const eyeY = y - 6;
+  const eyeDX = 9;
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(b.x - eyeDX, eyeY, 5, 0, Math.PI * 2);
+  ctx.arc(b.x + eyeDX, eyeY, 5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#101018';
+  ctx.beginPath();
+  ctx.arc(b.x - eyeDX + b.dir * 2, eyeY, 2.4, 0, Math.PI * 2);
+  ctx.arc(b.x + eyeDX + b.dir * 2, eyeY, 2.4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#ffd23c';
+  ctx.beginPath();
+  ctx.arc(b.x, y + 10, 5 + 1.5 * Math.sin(w.time * 6), 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // HP bar above the serpent.
+  const bw = 130;
+  const bx = b.x - bw / 2;
+  const by = y - 58;
+  ctx.fillStyle = 'rgba(0,0,0,0.65)';
+  roundRect(ctx, bx - 2, by - 2, bw + 4, 12, 4);
+  ctx.fill();
+  ctx.fillStyle = '#ffd23c';
+  const fw = Math.max(0, (b.hp / b.maxHp) * bw);
+  if (fw > 0) {
+    roundRect(ctx, bx, by, fw, 8, 3);
+    ctx.fill();
+  }
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = 'bold 10px monospace';
+  ctx.fillStyle = '#ffd23c';
+  ctx.fillText('CINDER SERPENT', b.x, by - 10);
+}
+
 function drawBoss(ctx, w) {
   const b = w.boss;
-  if (!b) return;
+  if (!b || b.kind === 'serpent') return;
   const x = b.x;
   const y = CONFIG.BOSS_Y;
   ctx.save();
@@ -468,7 +540,12 @@ function heatColor(heat) {
   return '#ff2e2e';
 }
 
-function drawHUD(ctx, w) {
+/** Canvas-space rectangle of the HUD music toggle button (shared with clicks). */
+export function musicButtonRect() {
+  return { x: 848, y: 56, w: 96, h: 22 };
+}
+
+function drawHUD(ctx, w, ui) {
   // Top bar.
   ctx.fillStyle = 'rgba(5, 6, 16, 0.82)';
   ctx.fillRect(0, 0, CONFIG.WIDTH, 88);
@@ -494,9 +571,15 @@ function drawHUD(ctx, w) {
   ctx.fillText(w.score.toLocaleString('en-US'), CONFIG.WIDTH / 2, 22);
   ctx.font = 'bold 12px monospace';
   ctx.fillStyle = w.multiplier > 1 ? '#ffd23c' : '#9aa3ad';
-  const comboTxt = w.multiplier > 1
+  let comboTxt = w.multiplier > 1
     ? `COMBO ×${w.multiplier}  (${w.streak} streak)`
     : 'COMBO ×1 — catch 4 in a row to raise it';
+  // Furnace chain: same colour in a row pays a bonus — shown next to the combo.
+  if (w.chainLen >= 2 && w.chainColor) {
+    const chainPct = w.chainLen >= 8 ? 100 : w.chainLen >= 5 ? 50 : w.chainLen >= 3 ? 25 : 0;
+    const chainName = { red: 'RED', blue: 'BLUE', gold: 'GOLD', green: 'EMERALD', purple: 'VOLATILE' }[w.chainColor] || w.chainColor.toUpperCase();
+    comboTxt += `  ·  🔥 CHAIN ×${w.chainLen} ${chainName}${chainPct ? ` +${chainPct}%` : ''}`;
+  }
   ctx.fillText(comboTxt, CONFIG.WIDTH / 2, 44);
 
   // Wave + objective, top-right.
@@ -560,10 +643,16 @@ function drawHUD(ctx, w) {
   // Active effect chips + vent status, under the heat bar.
   ctx.font = 'bold 11px monospace';
   const chips = [];
+  const diffDef = DIFFICULTY[w.difficulty] || DIFFICULTY.normal;
+  chips.push([`🎚 ${diffDef.name}`, diffDef.color]);
   if (w.shield) chips.push(['🛡 SHIELD', '#7de3ff']);
   if (w.magnetT > 0) chips.push([`MAGNET ${Math.ceil(w.magnetT)}s`, '#ff5fa2']);
   if (w.slowT > 0) chips.push([`SLOW ${Math.ceil(w.slowT)}s`, '#8dffb0']);
   if (w.doubleT > 0) chips.push([`2× SCORE ${Math.ceil(w.doubleT)}s`, '#ffd23c']);
+  if (w.feverT > 0) chips.push([`🔥 FURNACE FEVER ${Math.ceil(w.feverT)}s — 2× POINTS!`, '#ffd23c']);
+  for (const sid of Object.keys(w.synergies || {})) {
+    if (w.synergies[sid] && SYNERGIES[sid]) chips.push([`⚡ ${SYNERGIES[sid].name}`, '#d68dff']);
+  }
   if (w.flare === 'active') chips.push(['☀ SOLAR FLARE — reds +12 heat!', '#ff5a1e']);
   else if (w.flare === 'warning') chips.push(['⚠ FLARE INCOMING…', '#ff5a1e']);
   const ventTxt = w.ventCooldown > 0
@@ -583,8 +672,25 @@ function drawHUD(ctx, w) {
     if (chipX > CONFIG.WIDTH - 120) break;
   }
 
-  // Boss bar — the Warden's remaining armor, with the counter in one line.
+  // Music toggle button — top-right, under the objective line. Clickable
+  // (main.js hit-tests it) and mirrored by the DOM button below the canvas.
+  const mb = musicButtonRect();
+  const musicOn = !!(ui && ui.musicOn);
+  ctx.fillStyle = musicOn ? 'rgba(46, 200, 255, 0.22)' : 'rgba(0,0,0,0.55)';
+  roundRect(ctx, mb.x, mb.y, mb.w, mb.h, 10);
+  ctx.fill();
+  ctx.strokeStyle = musicOn ? '#2ec8ff' : '#5d646d';
+  ctx.lineWidth = 1.5;
+  roundRect(ctx, mb.x, mb.y, mb.w, mb.h, 10);
+  ctx.stroke();
+  ctx.textAlign = 'center';
+  ctx.font = 'bold 11px monospace';
+  ctx.fillStyle = musicOn ? '#7de3ff' : '#9aa3ad';
+  ctx.fillText(musicOn ? '♪ MUSIC ON' : '♪ MUSIC OFF', mb.x + mb.w / 2, mb.y + mb.h / 2 + 0.5);
+
+  // Boss bar — whichever boss is up, with its name and weakness in one line.
   if (w.boss) {
+    const isSerpent = w.boss.kind === 'serpent';
     const bw = 460;
     const bx = (CONFIG.WIDTH - bw) / 2;
     const by = 122;
@@ -592,7 +698,7 @@ function drawHUD(ctx, w) {
     ctx.fillStyle = 'rgba(0,0,0,0.65)';
     roundRect(ctx, bx - 3, by - 3, bw + 6, bh + 6, 6);
     ctx.fill();
-    ctx.fillStyle = '#b44dff';
+    ctx.fillStyle = isSerpent ? '#ffd23c' : '#b44dff';
     const fw = Math.max(0, (w.boss.hp / w.boss.maxHp) * bw);
     if (fw > 0) {
       roundRect(ctx, bx, by, fw, bh, 4);
@@ -601,10 +707,10 @@ function drawHUD(ctx, w) {
     ctx.textAlign = 'center';
     ctx.font = 'bold 11px monospace';
     ctx.fillStyle = '#ffffff';
-    ctx.fillText(
-      `FORGE WARDEN  ${w.boss.hp}/${w.boss.maxHp} — catch PURPLE cores to break it`,
-      bx + bw / 2, by + bh / 2,
-    );
+    const bossLabel = isSerpent
+      ? `CINDER SERPENT  ${w.boss.hp}/${w.boss.maxHp} — catch GOLD to break it`
+      : `FORGE WARDEN  ${w.boss.hp}/${w.boss.maxHp} — catch PURPLE cores to break it`;
+    ctx.fillText(bossLabel, bx + bw / 2, by + bh / 2);
   }
 }
 
@@ -699,10 +805,47 @@ function drawDraft(ctx, w) {
     ctx.font = '13px monospace';
     ctx.fillStyle = '#e8eef5';
     wrapText(ctx, def.blurb, r.x + r.w / 2, r.y + 94, r.w - 28, 19);
+    // If picking this boon completes a synergy, say so on the card.
+    const synId = wouldSynergizeFor(w.boons, w.synergies, id);
+    if (synId && SYNERGIES[synId]) {
+      ctx.fillStyle = SYNERGIES[synId].color;
+      ctx.font = 'bold 12px monospace';
+      ctx.fillText(`⚡ SYNERGY: ${SYNERGIES[synId].name}!`, r.x + r.w / 2, r.y + r.h - 14);
+    }
   });
 }
 
+const TUTORIAL_STEPS = [
+  'STEP 1/4 — Catch a RED meteorite! It scores +100 but heats the core (+8).',
+  'STEP 2/4 — Now catch a BLUE meteorite to cool the core down (−12 heat).',
+  'STEP 3/4 — Press SPACE to vent coolant (−25 heat)!',
+  'STEP 4/4 — Let a GRAY slag sail past — dodging it is a win.',
+];
+
 function drawGuidance(ctx, w) {
+  // Step-by-step tutorial (wave 1, first run): one instruction at a time.
+  if (w.tutorial && w.tutorial.active && !w.tutorial.done) {
+    const step = Math.min(w.tutorial.step, 3);
+    const pulse = 0.6 + 0.4 * Math.sin(w.time * 5);
+    ctx.save();
+    ctx.fillStyle = 'rgba(5, 6, 16, 0.88)';
+    roundRect(ctx, 110, 128, CONFIG.WIDTH - 220, 44, 8);
+    ctx.fill();
+    ctx.strokeStyle = `rgba(255, 210, 60, ${pulse})`;
+    ctx.lineWidth = 2;
+    roundRect(ctx, 110, 128, CONFIG.WIDTH - 220, 44, 8);
+    ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = 'bold 14px monospace';
+    ctx.fillStyle = '#ffd23c';
+    ctx.fillText(`📖 TUTORIAL  ${step + 1}/4`, CONFIG.WIDTH / 2, 143);
+    ctx.font = 'bold 13px monospace';
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(TUTORIAL_STEPS[step], CONFIG.WIDTH / 2, 161);
+    ctx.restore();
+    return;
+  }
   if (w.guidanceT <= 0) return;
   const alpha = Math.min(1, w.guidanceT / 1.5);
   ctx.save();
@@ -741,7 +884,7 @@ function drawTitleDrift(ctx, w) {
   }
 }
 
-export function draw(ctx, w) {
+export function draw(ctx, w, ui) {
   ctx.clearRect(0, 0, CONFIG.WIDTH, CONFIG.HEIGHT);
   ctx.save();
   // Screen shake while shakeT is active.
@@ -762,12 +905,13 @@ export function draw(ctx, w) {
     drawShip(ctx, w);
   } else {
     drawBoss(ctx, w);
+    drawSerpent(ctx, w);
     for (const m of w.meteorites) drawMeteorite(ctx, m);
     for (const p of w.powerups) drawPowerup(ctx, p);
     drawShip(ctx, w);
     drawParticles(ctx, w);
     drawFloaters(ctx, w);
-    drawHUD(ctx, w);
+    drawHUD(ctx, w, ui);
     drawGuidance(ctx, w);
     drawBanner(ctx, w);
     drawDraft(ctx, w);
@@ -776,6 +920,16 @@ export function draw(ctx, w) {
       const a = 0.1 + 0.06 * Math.sin(w.time * 9);
       ctx.fillStyle = `rgba(255, 60, 20, ${a})`;
       ctx.fillRect(0, 0, CONFIG.WIDTH, CONFIG.HEIGHT);
+    }
+    // FURNACE FEVER: a pulsing gold rim around the whole screen.
+    if (w.feverT > 0) {
+      const pulse = 0.35 + 0.2 * Math.sin(w.time * 8);
+      ctx.strokeStyle = `rgba(255, 210, 60, ${pulse})`;
+      ctx.lineWidth = 6;
+      ctx.shadowColor = '#ffd23c';
+      ctx.shadowBlur = 22;
+      ctx.strokeRect(3, 3, CONFIG.WIDTH - 6, CONFIG.HEIGHT - 6);
+      ctx.shadowBlur = 0;
     }
     if (w.meltdownFlash > 0) {
       ctx.fillStyle = `rgba(255, 30, 10, ${w.meltdownFlash * 0.5})`;

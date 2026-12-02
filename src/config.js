@@ -92,6 +92,29 @@ export const CONFIG = {
   GRAZE_BONUS: 25,
   GRAZE_BAND: 95, // px from the ship's centre that still counts as a graze
 
+  // Furnace chain: consecutive catches of the SAME colour build a chain.
+  // Chain tiers pay a bonus multiplier on every catch while the chain
+  // holds; a different colour starts a new chain, a miss breaks it.
+  CHAIN_TIER_3: 1.25, // chain 3-4: +25%
+  CHAIN_TIER_5: 1.5, // chain 5-7: +50%
+  CHAIN_TIER_8: 2, // chain 8+: +100% and triggers FURNACE FEVER
+  FEVER_DURATION: 10, // seconds of double points once a chain hits 8
+  // Thermal swap: catching a blue within this window of a red (or a red
+  // within this window of a blue) pays a bonus and cools a little extra.
+  SWAP_WINDOW: 2.5, // seconds
+  SWAP_BONUS: 150,
+  SWAP_HEAT: -5,
+
+  // Cinder Serpent: the second boss, on waves 10, 20, 30... (alternating
+  // with the Forge Warden on waves 5, 15, 25...). It slithers in a sine
+  // wave and is broken by catching GOLD meteorites.
+  SERPENT_HP: 3,
+  SERPENT_SCORE: 1500,
+  SERPENT_Y: 205,
+  SERPENT_SWEEP_SPEED: 110, // px/s across the screen
+  SERPENT_DROP_EVERY: 1.8, // seconds between ember trails it sheds
+  SERPENT_GOLD_WEIGHT: 22, // gold spawn weight while the serpent is up
+
   // Wave bonuses.
   PERFECT_WAVE_BONUS: 500, // clearing a wave without missing a catchable
   LIFE_MILESTONE: 10000, // +1 life (max 5) every this many points
@@ -99,8 +122,32 @@ export const CONFIG = {
   // Catch window (the WIDE NET boon widens the horizontal half-window).
   CATCH_DX: 46,
   CATCH_DX_WIDE: 64,
+  CATCH_DX_TRACTOR: 84, // WIDE NET + MAGNET HEART synergy
   CATCH_DY: 34,
 };
+
+// Difficulty: picked on the title screen, applies to the whole run.
+// fall = meteorite fall speed, heat = heat gained per catch,
+// bossHp = extra boss armor, spawn = spawn interval (higher = slower).
+export const DIFFICULTY = {
+  easy: {
+    id: 'easy', name: 'EASY', color: '#3dff7a',
+    fall: 0.8, heat: 0.8, bossHp: -1, spawn: 1.15,
+    blurb: 'Slower falls, a cooler core, weaker bosses. Learn the forge.',
+  },
+  normal: {
+    id: 'normal', name: 'NORMAL', color: '#ffd23c',
+    fall: 1, heat: 1, bossHp: 0, spawn: 1,
+    blurb: 'The forge as intended.',
+  },
+  hard: {
+    id: 'hard', name: 'HARD', color: '#ff4d2e',
+    fall: 1.25, heat: 1.25, bossHp: 2, spawn: 0.85,
+    blurb: 'Faster falls, a hotter core, tougher bosses. For veterans.',
+  },
+};
+
+export const DIFFICULTY_ORDER = ['easy', 'normal', 'hard'];
 
 // The six meteorite types. `counter` is the survival advice shown in the
 // bestiary; `weight` is the spawn share (weights are normalised at spawn).
@@ -224,3 +271,31 @@ export const BOONS = {
 
 export const BOON_ORDER = ['wide', 'cool', 'swift', 'magnet', 'overdrive', 'aegis'];
 export const BOON_REPEATABLES = ['scrap', 'repair'];
+
+// Forge synergies: owning BOTH boons of a pair forges a synergy — a named
+// build that is stronger than its parts. Synergies are checked every time
+// a boon is drafted; each one is announced with a banner when it forges.
+export const SYNERGIES = {
+  tractor: {
+    id: 'tractor', name: 'TRACTOR FIELD', color: '#ff5fa2',
+    needs: ['magnet', 'wide'],
+    blurb: 'MAGNET HEART + WIDE NET — the net pulls meteorites from across the furnace. Catch window +20, magnet pull doubled.',
+  },
+  cryo: {
+    id: 'cryo', name: 'CRYO OVERDRIVE', color: '#2ec8ff',
+    needs: ['cool', 'overdrive'],
+    blurb: 'COOLANT PLATING + OVERDRIVE CORE — the combo climbs every 2 catches.',
+  },
+  phantom: {
+    id: 'phantom', name: 'PHANTOM HULL', color: '#7de3ff',
+    needs: ['swift', 'aegis'],
+    blurb: 'SWIFT SAILS + AEGIS PLATING — the hull slips past slag: graze window wider, graze pays +40.',
+  },
+  reaper: {
+    id: 'reaper', name: 'SKY REAPER', color: '#ffd23c',
+    needs: ['wide', 'swift'],
+    blurb: 'WIDE NET + SWIFT SAILS — the first missed catchable each wave is forgiven, streak unbroken.',
+  },
+};
+
+export const SYNERGY_ORDER = ['tractor', 'cryo', 'phantom', 'reaper'];

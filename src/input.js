@@ -16,7 +16,7 @@ export function createInput(canvas) {
     pausePressed: false,
     bestiaryPressed: false,
     startPressed: false,
-    mutePressed: false,
+    musicPressed: false, // M toggles the background music (SFX mute is the button)
     draftPressed: 0, // 1/2/3 when a draft-choice key goes down, else 0
     clickPressed: false, // true for one frame after a mouse click
     clickX: null, // canvas-space click position (x)
@@ -41,7 +41,7 @@ export function createInput(canvas) {
       if (e.code === 'KeyP' || e.code === 'Escape') state.pausePressed = true;
       if (e.code === 'KeyB') state.bestiaryPressed = true;
       if (e.code === 'Enter') state.startPressed = true;
-      if (e.code === 'KeyM') state.mutePressed = true;
+      if (e.code === 'KeyM') state.musicPressed = true;
       if (e.code === 'Digit1') state.draftPressed = 1;
       if (e.code === 'Digit2') state.draftPressed = 2;
       if (e.code === 'Digit3') state.draftPressed = 3;
@@ -85,7 +85,7 @@ export function createInput(canvas) {
       state.pausePressed = false;
       state.bestiaryPressed = false;
       state.startPressed = false;
-      state.mutePressed = false;
+      state.musicPressed = false;
       state.draftPressed = 0;
       state.clickPressed = false;
       state.clickX = null;

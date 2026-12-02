@@ -61,7 +61,7 @@ export function installShots(api, hooks) {
       w.bestCombo = 4;
       w.lives = 3;
       w.boss = {
-        hp: 3, maxHp: 5, x: 480, dir: 1,
+        kind: 'warden', hp: 3, maxHp: 5, x: 480, y: 132, dir: 1, t: 0,
         dropTimer: 1.6, dropCount: 3,
       };
       w.objective = { kind: 'boss', target: 5, progress: 2, label: 'Break the Forge Warden 2/5' };
@@ -84,13 +84,60 @@ export function installShots(api, hooks) {
       return 'gameplay';
     },
 
-    /** Between-wave draft: three forge boon cards to choose from. */
+    /** The Cinder Serpent boss fight (wave 10): a chain ×5 running, FURNACE
+        FEVER burning (gold rim), the TRACTOR FIELD synergy owned, and a
+        THERMAL SWAP floater showing — the new depth, all in one frame. */
+    serpent() {
+      hooks.hideOverlays();
+      baseRun(20261202);
+      w.score = 12400;
+      w.wave = 10;
+      w.heat = 58;
+      w.streak = 15;
+      w.multiplier = 4;
+      w.bestCombo = 4;
+      w.lives = 3;
+      w.chainColor = 'red';
+      w.chainLen = 5;
+      w.feverT = 6;
+      w.boons = { magnet: true, wide: true };
+      w.synergies = { tractor: true };
+      w.catchDx = 84;
+      w.boss = {
+        kind: 'serpent', hp: 2, maxHp: 3, x: 480, y: 205, dir: 1, t: 1.2,
+        dropTimer: 1.2, dropCount: 2,
+      };
+      w.objective = { kind: 'boss', target: 3, progress: 1, label: 'Break the Cinder Serpent 1/3' };
+      w.ventCooldown = 0;
+      w.shipX = 480;
+      stageMeteorites(w, [
+        { id: 'gold', x: 430, y: 300, rot: 0.4 },
+        { id: 'red', x: 200, y: 150, rot: 0.4 },
+        { id: 'blue', x: 330, y: 240, rot: 1.1 },
+        { id: 'gold', x: 560, y: 120, rot: 0.2 },
+        { id: 'gray', x: 610, y: 200, rot: 0.9 },
+        { id: 'green', x: 730, y: 300, rot: 0.5 },
+        { id: 'red', x: 850, y: 170, rot: 0.7 },
+      ]);
+      stagePowerups(w, [{ id: 'double', x: 660, y: 90 }]);
+      w.floaters.push(
+        { x: 430, y: 280, text: 'CHAIN ×5 +50%', color: '#ffd23c', t: 0.1, life: 1.1 },
+        { x: 330, y: 220, text: 'THERMAL SWAP +150', color: '#7de3ff', t: 0.2, life: 1.1 },
+      );
+      return 'serpent';
+    },
+
+    /** Between-wave draft: three forge boon cards to choose from. The player
+        already owns MAGNET HEART, so the WIDE NET card completes the
+        TRACTOR FIELD synergy — the card is tagged ⚡ SYNERGY. */
     draft() {
       shots.gameplay();
       w.boss = null;
       w.wave = 4;
       w.objective = { kind: 'red', target: 17, progress: 17, label: 'Smelt 17 red meteorites' };
       w.banner = null;
+      w.boons = { magnet: true };
+      w.synergies = {};
       w.draft = ['wide', 'cool', 'swift'];
       return 'draft';
     },
@@ -143,9 +190,23 @@ export function installShots(api, hooks) {
       return 'gameover';
     },
 
+    /** The forge panel: permanent upgrades bought with scrap (cross-run
+        meta-progression). Staged with 250 scrap and one hull plate owned,
+        so a buy button is live and a MAXED pip row shows. */
+    forge() {
+      shots.gameplay();
+      w.boss = null;
+      if (window.__meta) {
+        window.__meta.scrap = 250;
+        window.__meta.upgrades.hull = 1;
+      }
+      hooks.showForge();
+      return 'forge';
+    },
+
     /** Names of every staged scene, for screenshot scripts. */
     list() {
-      return ['title', 'gameplay', 'flare', 'bestiary', 'gameover', 'draft'];
+      return ['title', 'gameplay', 'serpent', 'flare', 'bestiary', 'gameover', 'draft', 'forge'];
     },
   };
 

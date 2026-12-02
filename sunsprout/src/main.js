@@ -6,13 +6,13 @@
 (function () {
   'use strict';
   var L = window.SUNSLOGIC, I = window.SUNSI18N, A = window.SUNSAUDIO;
-  var W = 1280, H = 800, GW = 880; // game width, garden width
+  var W = 1280, H = 800, GW = 960, SBX = 972, SBW = 296; // garden width, sidebar x/width
   function hash(n) { var x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); }
   // 6 beds, 2 rows x 3 cols; plot i -> bed (i/4|0), slot (i%4)
   var BEDS = [];
   for (var b = 0; b < 6; b++) {
     var col = b % 3, row = (b / 3) | 0;
-    BEDS.push({ x: 24 + col * 283 + (hash(b * 3 + 1) - 0.5) * 14, y: 218 + row * 168 + (hash(b * 5 + 2) - 0.5) * 10, w: 262, h: 142 });
+    BEDS.push({ x: 24 + col * 310 + (hash(b * 3 + 1) - 0.5) * 14, y: 218 + row * 168 + (hash(b * 5 + 2) - 0.5) * 10, w: 262, h: 142 });
   }
   var PLOTS = [];
   for (var i = 0; i < 24; i++) {
@@ -28,6 +28,20 @@
   var GardenScene = new Phaser.Class({
     Extends: Phaser.Scene,
     initialize: function () { Phaser.Scene.call(this, { key: 'Garden' }); },
+    // ---------- sprite loading: PNG pixel art first, procedural fallback ----------
+    // Every sprite below has a code-drawn fallback in makeTextures()/refreshPlot/
+    // (same key), so a missing file never breaks the game — it just looks plainer.
+    preload: function () {
+      var self = this;
+      this._pngOK = {};
+      this.load.on('filecomplete', function (key) { self._pngOK[key] = true; });
+      var keys = ['tree', 'sun', 'cloud', 'scarecrow', 'soil', 'soilWet', 'bedframe',
+        'bee', 'bird', 'slug', 'aphid', 'can', 'sprout', 'basket'];
+      CROP_IDS.forEach(function (cid) {
+        for (var s = 0; s < 5; s++) keys.push('crop_' + cid + '_' + s);
+      });
+      keys.forEach(function (k) { self.load.image(k, 'sprites/' + k + '.png'); });
+    },
     create: function () {
       var self = this;
       var params = new URLSearchParams(window.location.search);
@@ -36,7 +50,7 @@
       I.loadSavedLang();
       if (this.urlLang) I.setLang(this.urlLang);
       this.phase = 'menu';           // menu | playing | over
-      this.modal = 'title';          // null | title | summary | shop | almanac | pause | over
+      this.modal = 'title';          // null | title | summary | shop | almanac | feats | pause | over
       this.tool = 'water';
       this.seedSel = 'radish';
       this.difficulty = 'normal';
@@ -74,6 +88,7 @@
     makeTextures: function () {
       var g;
       function tex(key, w, h, draw) {
+        if (this.textures.exists(key)) return; // PNG sprite won the load race
         g = this.make.graphics({ x: 0, y: 0, add: false });
         draw(g);
         g.generateTexture(key, w, h);
@@ -194,14 +209,14 @@
       // grass
       g.fillStyle(0x69b34c, 1); g.fillRect(0, 184, GW, 544);
       g.fillStyle(0x5aa243, 1);
-      for (var s = 0; s < 220; s++) g.fillCircle(8 + hash(s * 3 + 1) * 864, 190 + hash(s * 7 + 2) * 520, 2.5);
+      for (var s = 0; s < 240; s++) g.fillCircle(8 + hash(s * 3 + 1) * 944, 190 + hash(s * 7 + 2) * 520, 2.5);
       g.fillStyle(0x7cc35f, 1);
-      for (var s2 = 0; s2 < 130; s2++) g.fillCircle(8 + hash(s2 * 11 + 5) * 864, 190 + hash(s2 * 13 + 6) * 520, 1.8);
+      for (var s2 = 0; s2 < 140; s2++) g.fillCircle(8 + hash(s2 * 11 + 5) * 944, 190 + hash(s2 * 13 + 6) * 520, 1.8);
       // wildflowers
       var petal = [0xff8fb3, 0xfff3b0, 0xffffff];
-      for (var f = 0; f < 16; f++) {
+      for (var f = 0; f < 18; f++) {
         g.fillStyle(petal[f % 3], 1);
-        g.fillCircle(30 + hash(f * 17 + 3) * 820, 200 + hash(f * 19 + 4) * 480, 3);
+        g.fillCircle(30 + hash(f * 17 + 3) * 900, 200 + hash(f * 19 + 4) * 480, 3);
       }
       // fence
       g.fillStyle(0xa0764a, 1);
@@ -214,11 +229,11 @@
       for (var px = 0; px <= GW; px += 20) pts.push({ x: px, y: 640 + Math.sin(px * 0.006) * 14 + (px < 300 ? 0 : 0) });
       g.fillPoints(pts.concat([{ x: GW, y: 700 }, { x: 0, y: 700 }]), true);
       g.fillStyle(0xc4a06e, 1);
-      for (var st = 0; st < 22; st++) g.fillCircle(20 + hash(st * 23 + 9) * 840, 640 + hash(st * 29 + 11) * 56, 3);
+      for (var st = 0; st < 24; st++) g.fillCircle(20 + hash(st * 23 + 9) * 920, 640 + hash(st * 29 + 11) * 56, 3);
       // foreground grass blades (occlusion layer over the beds' feet)
       g.fillStyle(0x4e9440, 1);
-      for (var bl = 0; bl < 60; bl++) {
-        var bx = 4 + hash(bl * 31 + 7) * 872, by = 724 + hash(bl * 37 + 8) * 4;
+      for (var bl = 0; bl < 66; bl++) {
+        var bx = 4 + hash(bl * 31 + 7) * 952, by = 724 + hash(bl * 37 + 8) * 4;
         g.fillTriangle(bx, by, bx + 3, by - 12 - hash(bl) * 8, bx + 6, by);
       }
     },
@@ -227,6 +242,10 @@
       var self = this;
       this.plotSoils = []; this.plotPlants = []; this.plotPests = []; this.zones = [];
       BEDS.forEach(function (bed) {
+        if (self.textures.exists('bedframe')) {
+          self.add.image(bed.x - 4, bed.y - 4, 'bedframe').setDepth(1).setOrigin(0, 0);
+          return;
+        }
         var g = self.add.graphics().setDepth(1);
         g.fillStyle(0x8b5a2b, 1); g.fillRoundedRect(bed.x - 4, bed.y - 4, bed.w + 8, bed.h + 8, 12);
         g.fillStyle(0xa0764a, 1); g.fillRoundedRect(bed.x - 4, bed.y - 4, bed.w + 8, 10, 6);
@@ -262,6 +281,20 @@
       var crop = L.cropById(plot.crop);
       var leaf = CROP_LEAF[plot.crop], fruit = CROP_TINT[plot.crop];
       var stage = L.stageOf(plot, this.S.day);
+      // pixel-art sprite when the PNG loaded; the procedural drawing below
+      // stays as the fallback when it did not
+      var spriteKey = 'crop_' + plot.crop + '_' + stage;
+      if (self.textures.exists(spriteKey)) {
+        c.add(self.add.image(0, 0, spriteKey).setOrigin(0.5, 1));
+        if (stage >= 4) {
+          var sGlow = self.add.image(0, -14, 'dot').setScale(3.2).setTint(0xffd94d).setAlpha(0.32);
+          c.add(sGlow);
+          self.plotFx[i].push(self.tweens.add({ targets: sGlow, alpha: 0.55, duration: 700, yoyo: true, repeat: -1 }));
+          self.plotFx[i].push(self.tweens.add({ targets: c, y: p.y + 48, duration: 900, yoyo: true, repeat: -1, ease: 'Sine.inOut' }));
+        }
+        self.plotFx[i].push(self.tweens.add({ targets: c, angle: 2.5, duration: 1600 + hash(i * 7) * 900, yoyo: true, repeat: -1, ease: 'Sine.inOut', delay: hash(i * 13) * 800 }));
+        return;
+      }
       var img = function (key, x, y, sx, sy, tint) { var im = self.add.image(x, y, key).setScale(sx, sy || sx); if (tint !== undefined) im.setTint(tint); c.add(im); return im; };
       if (stage === 0) { img('ellipse', -7, -4, 0.5, 0.3, leaf); img('ellipse', 7, -5, 0.5, 0.3, leaf); }
       if (stage === 1) {
@@ -303,11 +336,15 @@
         if (!plot.pest) { pc.setVisible(false); return; }
         pc.setVisible(true);
         if (plot.pest === 'aphid') {
-          for (var a = 0; a < 3; a++) pc.add(self.add.image(-8 + a * 8, -2 + (a % 2) * 4, 'dot').setScale(0.35).setTint(0x1a1a1a));
+          if (self.textures.exists('aphid')) pc.add(self.add.image(0, 0, 'aphid'));
+          else for (var a = 0; a < 3; a++) pc.add(self.add.image(-8 + a * 8, -2 + (a % 2) * 4, 'dot').setScale(0.35).setTint(0x1a1a1a));
         } else if (plot.pest === 'slug') {
-          pc.add(self.add.image(0, 0, 'ellipse').setScale(0.9, 0.5).setTint(0x7a4a2b));
-          pc.add(self.add.image(-6, -4, 'dot').setScale(0.2).setTint(0x1a1a1a));
-          pc.add(self.add.image(-2, -4, 'dot').setScale(0.2).setTint(0x1a1a1a));
+          if (self.textures.exists('slug')) pc.add(self.add.image(0, 0, 'slug'));
+          else {
+            pc.add(self.add.image(0, 0, 'ellipse').setScale(0.9, 0.5).setTint(0x7a4a2b));
+            pc.add(self.add.image(-6, -4, 'dot').setScale(0.2).setTint(0x1a1a1a));
+            pc.add(self.add.image(-2, -4, 'dot').setScale(0.2).setTint(0x1a1a1a));
+          }
         } else if (plot.pest === 'bird') {
           pc.add(self.add.image(0, 0, 'bird'));
         }
@@ -357,11 +394,12 @@
       var sty = { fontSize: '19px', fontFamily: 'system-ui, sans-serif', color: '#ffffff' };
       this.hudDay = this.add.text(14, 15, '', { fontSize: '22px', fontFamily: 'system-ui, sans-serif', color: '#ffe9a8', fontStyle: 'bold' }).setDepth(11);
       this.hudCoins = this.add.text(270, 16, '', sty).setDepth(11);
-      this.hudTank = this.add.text(350, 16, '', { fontSize: '19px', fontFamily: 'system-ui, sans-serif', color: '#7dd3fc', fontStyle: 'bold' }).setDepth(11);
-      this.hudEnergy = this.add.text(620, 16, '', sty).setDepth(11);
-      this.goalBg = this.add.rectangle(705, 28, 150, 14, 0x000000, 0.45).setDepth(11);
-      this.goalFill = this.add.rectangle(705, 28, 0, 14, 0xffd94d).setDepth(11).setOrigin(0, 0.5);
-      this.goalText = this.add.text(705, 8, '', { fontSize: '13px', fontFamily: 'system-ui, sans-serif', color: '#ffffff' }).setDepth(12);
+      // the tank is the lifeline: biggest number on the bar
+      this.hudTank = this.add.text(360, 14, '', { fontSize: '21px', fontFamily: 'system-ui, sans-serif', color: '#7dd3fc', fontStyle: 'bold' }).setDepth(11);
+      this.hudEnergy = this.add.text(640, 16, '', sty).setDepth(11);
+      this.goalBg = this.add.rectangle(750, 28, 150, 14, 0x000000, 0.45).setDepth(11);
+      this.goalFill = this.add.rectangle(750, 28, 0, 14, 0xffd94d).setDepth(11).setOrigin(0, 0.5);
+      this.goalText = this.add.text(750, 8, '', { fontSize: '13px', fontFamily: 'system-ui, sans-serif', color: '#ffffff' }).setDepth(12);
       // right side: sound + language quick buttons
       this.hudLangBtn = this.add.text(1064, 14, '🌐 EN', { fontSize: '18px', fontFamily: 'system-ui, sans-serif', color: '#ffffff', backgroundColor: '#4a6b3a', padding: { x: 10, y: 6 } }).setDepth(11).setInteractive({ useHandCursor: true });
       this.hudLangBtn.on('pointerdown', function () { I.nextLang(); self.applyLanguage(); });
@@ -377,44 +415,76 @@
     },
     buildSidebar: function () {
       var self = this;
-      var X = 892, Wd = 376;
-      this.panel(X, 64, Wd, 44);
+      var X = SBX, Wd = SBW;
+      // panel 1: today + forecast + 30-day calendar (one card, was two)
+      this.panel(X, 64, Wd, 182);
       this.sbToday = this.add.text(X + 12, 72, '', { fontSize: '16px', fontFamily: 'system-ui, sans-serif', color: '#2b2118', fontStyle: 'bold' }).setDepth(11);
       this.sbNextRipe = this.add.text(X + 12, 94, '', { fontSize: '12px', fontFamily: 'system-ui, sans-serif', color: '#6b4226' }).setDepth(11);
-      this.panel(X, 116, Wd, 118);
-      this.sbFcTitle = this.add.text(X + 12, 124, '', { fontSize: '15px', fontFamily: 'system-ui, sans-serif', color: '#2b2118', fontStyle: 'bold' }).setDepth(11);
+      this.sbFcTitle = this.add.text(X + 12, 122, '', { fontSize: '15px', fontFamily: 'system-ui, sans-serif', color: '#2b2118', fontStyle: 'bold' }).setDepth(11);
       this.sbFc = [];
       for (var d = 0; d < 3; d++) {
-        this.sbFc.push(this.add.text(X + 12 + d * 122, 150, '', { fontSize: '15px', fontFamily: 'system-ui, sans-serif', color: '#2b2118' }).setDepth(11));
+        this.sbFc.push(this.add.text(X + 12 + d * 94, 148, '', { fontSize: '14px', fontFamily: 'system-ui, sans-serif', color: '#2b2118' }).setDepth(11));
       }
       // 30-day season calendar strip
       this.calCells = [];
       for (var cd = 0; cd < 30; cd++) {
-        var cell = this.add.rectangle(X + 18 + cd * 11.9, 210, 10, 12, cd < 10 ? 0x7cc35f : cd < 20 ? 0xffcf3f : 0xff8c2f).setDepth(11);
+        var cell = this.add.rectangle(X + 14 + cd * 9.0, 214, 7.5, 12, cd < 10 ? 0x7cc35f : cd < 20 ? 0xffcf3f : 0xff8c2f).setDepth(11);
         this.calCells.push(cell);
       }
-      this.calMarker = this.add.rectangle(0, 210, 13, 16).setDepth(12).setStrokeStyle(2, 0xffffff, 1).setFillStyle(0x000000, 0).setVisible(false);
-      this.panel(X, 244, Wd, 138);
-      this.sbOrdTitle = this.add.text(X + 12, 252, '', { fontSize: '15px', fontFamily: 'system-ui, sans-serif', color: '#2b2118', fontStyle: 'bold' }).setDepth(11);
+      this.calMarker = this.add.rectangle(0, 214, 10, 16).setDepth(12).setStrokeStyle(2, 0xffffff, 1).setFillStyle(0x000000, 0).setVisible(false);
+      // panel 2: village orders
+      this.panel(X, 256, Wd, 140);
+      this.sbOrdTitle = this.add.text(X + 12, 264, '', { fontSize: '15px', fontFamily: 'system-ui, sans-serif', color: '#2b2118', fontStyle: 'bold' }).setDepth(11);
       this.ordRows = [];
       for (var o = 0; o < 3; o++) {
-        var label = this.add.text(X + 12, 280 + o * 32, '', { fontSize: '14px', fontFamily: 'system-ui, sans-serif', color: '#2b2118' }).setDepth(11);
-        var btn = this.add.text(X + 300, 278 + o * 32, '', { fontSize: '13px', fontFamily: 'system-ui, sans-serif', color: '#ffffff', backgroundColor: '#4a6b3a', padding: { x: 8, y: 4 } }).setDepth(11).setInteractive({ useHandCursor: true });
+        var label = this.add.text(X + 12, 292 + o * 32, '', { fontSize: '14px', fontFamily: 'system-ui, sans-serif', color: '#2b2118' }).setDepth(11);
+        var btn = this.add.text(X + 222, 290 + o * 32, '', { fontSize: '13px', fontFamily: 'system-ui, sans-serif', color: '#ffffff', backgroundColor: '#4a6b3a', padding: { x: 8, y: 4 } }).setDepth(11).setInteractive({ useHandCursor: true });
         (function (idx, b) { b.on('pointerdown', function () { self.fulfilOrder(idx); }); })(o, btn);
         this.ordRows.push({ label: label, btn: btn });
       }
-      this.panel(X, 392, Wd, 208);
-      this.sbFeatTitle = this.add.text(X + 12, 400, '', { fontSize: '15px', fontFamily: 'system-ui, sans-serif', color: '#2b2118', fontStyle: 'bold' }).setDepth(11);
-      this.featRows = [];
-      for (var f = 0; f < 8; f++) {
-        this.featRows.push(this.add.text(X + 12, 426 + f * 21, '', { fontSize: '13px', fontFamily: 'system-ui, sans-serif', color: '#6b4226' }).setDepth(11));
-      }
-      this.panel(X, 610, Wd, 182);
-      this.sbInvTitle = this.add.text(X + 12, 618, '', { fontSize: '15px', fontFamily: 'system-ui, sans-serif', color: '#2b2118', fontStyle: 'bold' }).setDepth(11);
-      this.sbSeeds = this.add.text(X + 12, 644, '', { fontSize: '13px', fontFamily: 'system-ui, sans-serif', color: '#2b2118', wordWrap: { width: 352 } }).setDepth(11);
-      this.sbBasket = this.add.text(X + 12, 704, '', { fontSize: '13px', fontFamily: 'system-ui, sans-serif', color: '#2b2118', wordWrap: { width: 352 } }).setDepth(11);
-      this.sellBtn = this.add.text(X + 240, 764, '', { fontSize: '14px', fontFamily: 'system-ui, sans-serif', color: '#ffffff', backgroundColor: '#b8543f', padding: { x: 10, y: 6 } }).setDepth(11).setInteractive({ useHandCursor: true });
+      // panel 3: seeds + basket + sell
+      this.panel(X, 406, Wd, 186);
+      this.sbInvTitle = this.add.text(X + 12, 414, '', { fontSize: '15px', fontFamily: 'system-ui, sans-serif', color: '#2b2118', fontStyle: 'bold' }).setDepth(11);
+      this.sbSeeds = this.add.text(X + 12, 440, '', { fontSize: '13px', fontFamily: 'system-ui, sans-serif', color: '#2b2118', wordWrap: { width: 272 } }).setDepth(11);
+      this.sbBasket = this.add.text(X + 12, 500, '', { fontSize: '13px', fontFamily: 'system-ui, sans-serif', color: '#2b2118', wordWrap: { width: 272 } }).setDepth(11);
+      this.sellBtn = this.add.text(X + Wd - 12, 560, '', { fontSize: '14px', fontFamily: 'system-ui, sans-serif', color: '#ffffff', backgroundColor: '#b8543f', padding: { x: 10, y: 6 } }).setDepth(11).setOrigin(1, 0).setInteractive({ useHandCursor: true });
       this.sellBtn.on('pointerdown', function () { self.sellBasket(); });
+      // seasonal art strip at the bottom (decorative: sky + sun + season dressing)
+      this.seasonGfx = this.add.graphics().setDepth(10);
+      this.seasonSun = this.add.image(X + 40, 660, 'sun').setDepth(11).setScale(0.5);
+      this.seasonCloud = this.add.image(X + 190, 640, 'cloud').setDepth(11).setScale(0.7).setAlpha(0.95);
+      this.drawSeasonStrip('spring');
+    },
+    drawSeasonStrip: function (season) {
+      var X = SBX, Wd = SBW, y0 = 602, h = 190;
+      var g = this.seasonGfx;
+      if (!g) return;
+      g.clear();
+      var top = season === 'autumn' ? 0xf7d9a0 : season === 'summer' ? 0x8fd4f7 : 0xa8d8f0;
+      var bot = season === 'autumn' ? 0xe8a85c : 0xdff3ff;
+      g.fillStyle(top, 1); g.fillRoundedRect(X, y0, Wd, h, 10);
+      g.fillStyle(bot, 1); g.fillRect(X, y0 + 70, Wd, h - 70);
+      g.fillStyle(0x69b34c, 1); g.fillRect(X, y0 + 140, Wd, 50);
+      if (season === 'spring') {
+        var petal = [0xff8fb3, 0xfff3b0, 0xffffff];
+        for (var f = 0; f < 10; f++) {
+          g.fillStyle(petal[f % 3], 1);
+          g.fillCircle(X + 20 + hash(f * 17 + 3) * 250, y0 + 150 + hash(f * 19 + 4) * 30, 3);
+        }
+      } else if (season === 'summer') {
+        g.fillStyle(0xfff3b0, 0.8);
+        for (var r = 0; r < 6; r++) {
+          var a = r * Math.PI / 3;
+          g.fillTriangle(X + 40, 660, X + 40 + Math.cos(a) * 46, 660 + Math.sin(a) * 46, X + 40 + Math.cos(a + 0.35) * 46, 660 + Math.sin(a + 0.35) * 46);
+        }
+      } else {
+        var leafC = [0xff8c2f, 0xffcf3f, 0xe5382a];
+        for (var lf = 0; lf < 8; lf++) {
+          g.fillStyle(leafC[lf % 3], 1);
+          g.fillEllipse(X + 24 + hash(lf * 23 + 5) * 240, y0 + 80 + hash(lf * 29 + 7) * 90, 8, 5);
+        }
+      }
+      g.lineStyle(2, 0x8b5a2b, 0.5); g.strokeRoundedRect(X, y0, Wd, h, 10);
     },
     // ---------- toolbar ----------
     toolButton: function (x, y, label, cb) {
@@ -434,9 +504,10 @@
       });
       this.endDayBtn = this.toolButton(x, y1, I.t('endDay'), function () { self.endDayFlow(); });
       this.endDayBtn.setBackgroundColor('#b8543f');
-      // row 2: shop / almanac
+      // row 2: shop / almanac / feats (feats moved out of the sidebar)
       this.shopBtn = this.toolButton(12, 766, '🛒 ' + I.t('shop'), function () { self.showShop(); });
       this.almBtn = this.toolButton(130, 766, '📖 ' + I.t('almanac'), function () { self.showAlmanac(); });
+      this.featBtn = this.toolButton(248, 766, '🏆 ' + I.t('feats'), function () { self.showFeats(); });
       this.toolHint = this.add.text(280, 772, '', { fontSize: '13px', fontFamily: 'system-ui, sans-serif', color: '#cfe8c0' }).setDepth(11);
       // seed picker row (appears above the toolbar when plant tool is active)
       this.seedRow = this.add.container(0, 0).setDepth(11).setVisible(false);
@@ -650,6 +721,20 @@
       });
       this.modalButton(c, 640, 636, I.t('close'), function () { self.closeModal(); });
     },
+    // ---------- gardener feats (moved out of the sidebar) ----------
+    showFeats: function () {
+      if (this.phase !== 'playing') return;
+      var self = this;
+      this.modal = 'feats';
+      var c = this.modalBase();
+      this.modalLayer.add(c);
+      this.modalTitle(c, '🏆 ' + I.t('feats'));
+      L.FEATS.forEach(function (f, idx) {
+        var got = !!self.S.feats[f.id];
+        c.add(self.add.text(400, 200 + idx * 30, (got ? '🏆 ' : I.t('featLocked') + ' ') + I.featName(f.id) + '  +' + f.coins + 'c', { fontSize: '16px', fontFamily: 'system-ui, sans-serif', color: got ? '#2b7a2b' : '#2b2118' }));
+      });
+      this.modalButton(c, 640, 636, I.t('close'), function () { self.closeModal(); });
+    },
     // ---------- input ----------
     bindInput: function () {
       var self = this;
@@ -669,7 +754,7 @@
             event.preventDefault(); self.dismissSummary();
           } else if (self.modal === 'over' && (code === 'KeyR' || code === 'Enter' || code === 'Space')) {
             event.preventDefault(); self.closeModal(); self.startGame();
-          } else if ((self.modal === 'shop' || self.modal === 'almanac' || self.modal === 'pause') && (code === 'Escape' || code === 'Enter')) {
+          } else if ((self.modal === 'shop' || self.modal === 'almanac' || self.modal === 'feats' || self.modal === 'pause') && (code === 'Escape' || code === 'Enter')) {
             event.preventDefault(); self.closeModal();
           } else if (self.modal === 'title' && (code === 'Enter' || code === 'Space')) {
             event.preventDefault(); self.startGame();
@@ -687,6 +772,7 @@
         else if (code === 'Digit5') self.setTool('shoo');
         else if (code === 'KeyS') self.showShop();
         else if (code === 'KeyA') self.showAlmanac();
+        else if (code === 'KeyF') self.showFeats();
       });
     },
     setTool: function (tool) {
@@ -875,16 +961,16 @@
       var st = this.S, self = this;
       var day = Math.min(30, st.day);
       var ripe = st.plots.filter(function (p) { return p.crop && L.isRipe(p, st.day); }).length;
-      this.sbToday.setText('📅 ' + I.t('today') + ' · ' + I.seasonName(L.seasonOf(st.day)) + ' · ' + I.weatherName(st.forecast[0]) + '  ·  🌱 ' + ripe + ' ' + I.t('ripe'));
+      this.sbToday.setText('📅 ' + I.t('today') + ' · ' + I.seasonName(L.seasonOf(st.day)) + ' · ' + I.weatherName(st.forecast[0]));
       var nr = L.nextRipeCrop(st);
-      this.sbNextRipe.setText(nr ? I.t('nextRipe', { crop: I.cropName(nr) }) : '');
+      this.sbNextRipe.setText('🌱 ' + ripe + ' ' + I.t('ripe') + (nr ? ' · ' + I.t('nextRipe', { crop: I.cropName(nr) }) : ''));
       this.sbFcTitle.setText('🌤 ' + I.t('forecast'));
       for (var d = 0; d < 3; d++) {
         var label = d === 0 ? I.t('today') : I.t('day') + ' ' + Math.min(30, st.day + d);
         this.sbFc[d].setText(label + '\n' + WEATHER_ICON[st.forecast[d]] + ' ' + I.weatherName(st.forecast[d]));
       }
       this.calCells.forEach(function (cell, idx) { cell.setAlpha(idx < day ? 0.35 : 1); });
-      this.calMarker.setVisible(true).setPosition(892 + 18 + (day - 1) * 11.9, 210);
+      this.calMarker.setVisible(true).setPosition(SBX + 14 + (day - 1) * 9.0, 214);
       // orders
       var done = st.orders.every(function (o) { return o.done; });
       this.sbOrdTitle.setText('📋 ' + I.t('orders'));
@@ -899,13 +985,6 @@
         }
       });
       if (done) this.sbOrdTitle.setText('📋 ' + I.t('orders') + ' — ' + I.t('noOrders'));
-      // feats
-      this.sbFeatTitle.setText('🏆 ' + I.t('feats'));
-      L.FEATS.forEach(function (f, idx) {
-        var got = !!st.feats[f.id];
-        self.featRows[idx].setText((got ? '🏆 ' : I.t('featLocked') + ' ') + I.featName(f.id) + '  +' + f.coins + 'c');
-        self.featRows[idx].setColor(got ? '#2b7a2b' : '#6b4226');
-      });
       // inventory
       this.sbInvTitle.setText('🎒 ' + I.t('seeds') + ' · ' + I.t('basket'));
       var seedLines = CROP_IDS.map(function (cid) { return I.cropName(cid) + ' ×' + (st.seeds[cid] || 0); }).join('  ');
@@ -914,6 +993,7 @@
       this.sbBasket.setText(bItems.length ? bItems.map(function (cid) { return I.cropName(cid) + ' ×' + st.basket[cid]; }).join('  ') : '—');
       this.sellBtn.setText('💰 ' + I.t('sellAll'));
       this.sellBtn.setBackgroundColor(bItems.length ? '#b8543f' : '#8a8a8a');
+      this.drawSeasonStrip(L.seasonOf(st.day));
     },
     // ---------- language ----------
     applyLanguage: function () {
@@ -941,6 +1021,9 @@
       this.endDayBtn.setText(I.t('endDay'));
       this.shopBtn.setText('🛒 ' + I.t('shop'));
       this.almBtn.setText('📖 ' + I.t('almanac'));
+      this.featBtn.setText('🏆 ' + I.t('feats'));
+      this.featBtn.setPosition(this.almBtn.x + this.almBtn.width + 8, 766);
+      this.toolHint.setPosition(this.featBtn.x + this.featBtn.width + 12, 772);
       this.refreshAll();
     },
     update: function (time, delta) {
@@ -963,6 +1046,7 @@
         tank: function () { return self.S ? self.S.tank : 0; },
         energy: function () { return self.S ? self.S.energy : 0; },
         lang: function () { return I.getLang(); },
+        pngSprites: function () { return self._pngOK || {}; },
         plots: function () { return self.S ? self.S.plots.map(function (p) { return { crop: p.crop, growth: p.growth, water: p.water, pest: p.pest }; }) : []; },
         start: function (diff) { if (diff) self.difficulty = diff; self.startGame(); },
         endDay: function () { self.endDayFlow(); return self.S ? self.S.day : 0; },

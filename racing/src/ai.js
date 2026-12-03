@@ -1,32 +1,23 @@
-// ai.js — rival drivers: skill (target pace), style (braking, width) and
-// personality offset. They follow the ideal line, brake for corners, use
-// nitro on straights, dodge the car ahead with a visible telegraph wobble
-// first, and rubber-band gently so the field stays close but a good driver
-// can still win. Pure math, no Phaser.
+// ai.js — rival drivers: skill, style, personality. Follow the ideal
+// line, brake for corners, nitro on straights, telegraph then dodge the
+// car ahead, rubber-band so the field stays close. Pure math, no Phaser.
 import { cornerSpeedLimit, idealLineAt, trackCurvatureAt, wrapDelta } from './track.js';
 
-// Pace design (2026-12-03, probe-tuned, not guessed: the AI brain driving
-// the player car is the "competent player" proxy — these numbers make it
-// contested on Pro, winning by a few seconds on Rookie, struggling on
-// Legend). aiMax: rivals' straight-line cap — ABOVE the player's on
-// Pro/Legend (405/418 vs 395/410), so the player wins with nitro/draft
-// craft, not a faster car. chaseBoost/chaseEase: chase pressure vs the
-// PLAYER (user feedback 17:33) — a rival behind drives harder the further
-// back it is (full boost at 3+ s back), a rival ahead eases off (full ease
-// at 1.5+ s ahead), so it CAN pass you but holds a small lead you can
-// fight back against. The old ±2500 px band only rescued a rival a lap
-// down; it never made the field feel close. The multiplier is smoothed
-// in aiInput (~0.8/s) and applies to BOTH target and cap — a car already
-// at its cap cannot go faster on target alone.
+// Pace design (2026-12-03, probe-tuned): aiMax is ABOVE the player's on
+// Pro/Legend, so the player wins with nitro/draft craft, not a faster
+// car. chaseBoost/chaseEase: a rival behind drives harder the further
+// back it is (full boost at 3+ s), a rival ahead eases off (full ease at
+// 1.5+ s), so it CAN pass you but holds a small lead.
 export const DIFFICULTY = {
-  rookie: { label: 'Rookie', aiPace: 0.88, aiMax: 380, playerMax: 380, chaseBoost: 0.05, chaseEase: 0.05 },
-  pro: { label: 'Pro', aiPace: 1.02, aiMax: 405, playerMax: 395, chaseBoost: 0.08, chaseEase: 0.08 },
-  legend: { label: 'Legend', aiPace: 1.07, aiMax: 418, playerMax: 410, chaseBoost: 0.10, chaseEase: 0.10 },
+  rookie: { label: 'Rookie', aiPace: 0.88, aiMax: 380, playerMax: 380, chaseBoost: 0.15, chaseEase: 0.12 },
+  pro: { label: 'Pro', aiPace: 1.02, aiMax: 405, playerMax: 395, chaseBoost: 0.30, chaseEase: 0.07 },
+  legend: { label: 'Legend', aiPace: 1.07, aiMax: 418, playerMax: 410, chaseBoost: 0.35, chaseEase: 0.08 },
 };
 
 // Chase-pressure multiplier for one gap (seconds, negative = behind).
-// Bounded: ramps over gap seconds, never exceeds ±boost/ease — no
-// teleporting, no obvious cheating. Pure, so tests can pin every point.
+// Bounded, ramps over gap seconds, never exceeds ±boost/ease. Pure, so
+// tests can pin every point. Full boost at 3 s back: the ramp is the
+// discriminator — a small gap means a small boost, a big gap a big one.
 export function chaseMultiplier(gapSec, diff) {
   if (gapSec <= 0) {
     const k = Math.max(0, Math.min(1, -gapSec / 3));
@@ -34,6 +25,13 @@ export function chaseMultiplier(gapSec, diff) {
   }
   const k = Math.max(0, Math.min(1, gapSec / 1.5));
   return 1 - diff.chaseEase * k;
+}
+
+// Pace floor: extra boost from the player's average speed since GO.
+// The gap alone cannot tell a fast player from a slow one; the average
+// speed can (fast ~460 px/s, AUTO ~430). Pure, so tests can pin it.
+export function paceFloor(playerAvg, aiMax) {
+  return Math.max(0, Math.min(0.15, playerAvg / (aiMax * 1.06) - 1));
 }
 
 // Deterministic roll in [0,1): hash of (seed, corner bucket, lap).
@@ -53,12 +51,9 @@ export function mistakeRoll(seed, cornerBucket, lap) {
 export const MISTAKE_AHEAD_WINDOW = 2.0;
 
 // Per-corner-entry chance an AI car overcooks the corner and clips the
-// barrier (2026-12-03, user feedback 17:34: the lead-change loop — AI
-// passes you, AI errs, you pass it back). Organic, not a handout: it
-// fires for every AI car, against each other too. +7% just ahead of the
-// player, x1.5 while pushing hard on chase boost (chasing hard overcooks
-// corners). Never mid-pass, never twice within 8 s, never above 20% —
-// the AI must still be able to win.
+// barrier (the lead-change loop: AI passes you, AI errs, you pass it
+// back). +10% just ahead of the player, x1.5 while pushing hard on chase
+// boost. Never mid-pass, never twice within 8 s, never above 25%.
 export function mistakeChance(car, race) {
   if (car.isPlayer || car.finished) return 0;
   if (car.avoidSide !== 0) return 0;
@@ -68,10 +63,10 @@ export function mistakeChance(car, race) {
   const player = race.player;
   if (player && !player.finished) {
     const gapSec = wrapDelta(car.progress, player.progress, race.track.total * 3) / Math.max(140, car.v);
-    if (gapSec > 0 && gapSec < MISTAKE_AHEAD_WINDOW) p += 0.07;
+    if (gapSec > 0 && gapSec < MISTAKE_AHEAD_WINDOW) p += 0.10;
   }
   if ((car.chaseBoost || 1) > 1.05) p *= 1.5;
-  return Math.min(p, 0.20);
+  return Math.min(p, 0.25);
 }
 
 export function aiInput(car, race, dt) {
@@ -79,15 +74,20 @@ export function aiInput(car, race, dt) {
   const diff = DIFFICULTY[race.difficulty];
   const ahead = trackCurvatureAt(track, car.s + 150);
 
-  // Chase pressure: the multiplier chases its target at ~0.8/s, so it
-  // ramps over ~1.5 s instead of jumping. Applies to target AND cap
-  // (race.js passes the same value to stepCar). The player never gets
-  // it — rivals chase the player, not the other way round; in AUTO the
-  // player brain runs through here too, so the guard is isPlayer.
+  // Chase pressure: the multiplier chases its target at ~0.8/s (no
+  // jumps). Applies to target AND cap. The player never gets it — the
+  // guard is isPlayer (in AUTO the player brain runs through here too).
   if (!car.isPlayer && race.player && !race.player.finished) {
     const gapPx = wrapDelta(car.progress, race.player.progress, track.total * 3);
     const gapSec = gapPx / Math.max(140, car.v);
-    const want = chaseMultiplier(gapSec, diff);
+    let want = chaseMultiplier(gapSec, diff);
+    // Pace floor: when behind and the player is genuinely fast, hold at
+    // least that extra boost, so the AI can match corner pace and finish
+    // a pass. Never overrides the ease: only while behind.
+    if (gapSec <= 0 && race.time > 5) {
+      const extra = paceFloor(race.player.progress / race.time, diff.aiMax);
+      if (1 + extra > want) want = 1 + extra;
+    }
     car.chaseBoost += (want - car.chaseBoost) * Math.min(1, dt * 0.8);
   } else {
     car.chaseBoost += (1 - car.chaseBoost) * Math.min(1, dt * 0.8);
@@ -113,10 +113,8 @@ export function aiInput(car, race, dt) {
   }
   car.inCorner = inCornerNow;
 
-  // Mid-mistake the driver lifts off (target x0.65) and runs wide — the
-  // line override below steers them to the outside of the corner, past
-  // the road edge into the runoff, where stepCar scrubs their speed.
-  // No pass attempts and no nitro while a mistake is running.
+  // Mid-mistake the driver lifts off (target x0.65) and runs wide into
+  // the runoff, where stepCar scrubs their speed. No passes, no nitro.
   if (car.mistakeT > 0) {
     car.mistakeT -= dt;
     // mistakeTarget lets screenshot staging hold the car ahead longer
@@ -124,30 +122,23 @@ export function aiInput(car, race, dt) {
     target *= car.mistakeTarget || 0.65;
   }
 
-  // Don't ram: if a car is close ahead in our lane and we are faster than
-  // it, lift off and sit in its draft (the draft is worth +8% anyway)
-  // instead of driving into its bumper. This only applies while we are
-  // NOT committed to a pass (avoidSide set) — mid-pass the leader is
-  // beside us, not ahead of us.
+  // Don't ram: if a car is close ahead in our lane and we are faster,
+  // lift off and sit in its draft instead of driving into its bumper.
+  // Only while NOT committed to a pass (avoidSide set).
   const closeAhead = race.carAheadOf(car, 110, 45);
   if (closeAhead && car.avoidSide === 0 && car.v > closeAhead.v) {
     target = Math.min(target, closeAhead.v * 0.98);
   }
 
   // Telegraph: when a car appears ahead in our lane, wobble for a beat,
-  // then commit to one side — overtakes are always readable. Two real
-  // bugs lived here (2026-12-03, found by instrumenting the probe): (1)
-  // the old code re-armed the telegraph in the same frame it expired, so
-  // the commit branch could never fire — every rival spent the whole race
-  // wobbling ±10 px and never moving aside (telegraph > 0 on ~3400 of
-  // 3694 steps, ZERO commits). It is now a real countdown: it arms once
-  // per fresh encounter and the commit fires in the frame it expires. (2)
-  // Clearing the commit when "nobody is ahead" is exactly wrong — that is
-  // true while you are ALONGSIDE the car you are passing, so the AI
-  // steered back into it mid-pass. The commit is tied to the car being
-  // passed: it lasts until that car is 60 px BEHIND us, or 4 s expires.
+  // then commit to one side — overtakes are always readable. The commit
+  // is tied to the car being passed: it lasts until that car is 60 px
+  // BEHIND us, or 4 s expires.
   let avoid = 0;
-  const aheadCar = race.carAheadOf(car, 240, 55);
+  // Telegraph range is WIDE (80 px): personal-space repulsion pushes a
+  // chasing car ~70 px aside, outside the old 55 px window — the AI
+  // followed forever and never tried to pass.
+  const aheadCar = race.carAheadOf(car, 240, 80);
   if (car.mistakeT > 0) {
     // Running wide: no pass attempts while the driver is off the road.
   } else if (car.avoidSide !== 0) {
@@ -159,22 +150,19 @@ export function aiInput(car, race, dt) {
       avoid = car.avoidSide * 70;
       car.avoidTimer = (car.avoidTimer || 0) - dt;
       if (car.avoidTimer <= 0) { car.avoidSide = 0; car.passTarget = null; }
-      // Commit to the pass: a small lift while alongside, so the move
+      // Commit to the pass: a bigger lift while alongside, so the move
       // completes instead of stalling into a side-by-side grind.
-      target *= 1.04;
+      target *= 1.12;
     }
   } else if (aheadCar) {
     if (car.telegraph > 0) {
       car.telegraph -= dt;
       avoid = Math.sin(race.time * 14 + car.seed * 7) * 10;
       if (car.telegraph <= 0) {
-        // Commit — but only to a side that is actually clear. The old
-        // code always went toward the centre, blind to traffic: in a
-        // train that meant swinging into the next "lane" and contacts
-        // exploded (player 81 -> 768 bumps). Preferred side is toward
-        // the centre; if it is occupied within 220 px ahead, take the
-        // other side; if both are occupied, wait 1.2 s in the draft and
-        // look again (telegraph < 0 is the wait timer).
+        // Commit — but only to a side that is actually clear. Preferred
+        // side is toward the centre; if occupied within 220 px ahead,
+        // take the other side; if both are occupied, wait 1.2 s in the
+        // draft and look again (telegraph < 0 is the wait timer).
         const sideClear = (s) => {
           const dCenter = car.d + s * 70;
           for (const other of race.cars) {
@@ -205,14 +193,9 @@ export function aiInput(car, race, dt) {
     car.telegraph = 0;
   }
 
-  // Personal space: the racing line is shared, and the rivals' fixed
-  // lineOffsets (-32..+30) put two cars within contact distance (dd < 36)
-  // whenever they are near — so a bunched field ground along itself for
-  // hundreds of bumps a race. Now every car repels laterally from any car
-  // within ~130 px along the track and 70 px across it, so the field
-  // settles into staggered slots. The repulsion is symmetric (both cars
-  // move apart) and keeps working in corners, where the ideal line swings
-  // and fixed offsets converge.
+  // Personal space: every car repels laterally from any car within
+  // ~130 px along the track and 70 px across it, so the field settles
+  // into staggered slots instead of grinding along itself.
   let repel = 0;
   for (const other of race.cars) {
     if (other === car) continue;

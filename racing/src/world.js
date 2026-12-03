@@ -2,6 +2,7 @@
 // low-poly cars, particles, chase/hood camera. Fresh Three.js rendering;
 // the race rules live in race.js / car.js / track.js (same game, ported).
 import * as THREE from 'three';
+import { GLTFLoader } from '../vendor/three-addons/loaders/GLTFLoader.js';
 import { buildTrack, trackPointAt, HALF_WIDTH } from './track.js';
 
 export const SCALE = 0.08; // 1 px of the 2D track = 0.08 world units
@@ -155,6 +156,18 @@ export class World {
     this.carMeshes = new Map();
     this.padMeshes = [];
     this.padGlow = [];
+    // The Blender-built kart (game/assets/kart.glb, our own model, made by
+    // tools/make_kart.py). Loads in the background while the title screen
+    // shows; cars built before it arrives use the box car and are swapped
+    // in place once it lands, so a fast START never sees a missing model.
+    this.kartTemplate = null;
+    this._kartPending = false;
+    this._raceCars = null;
+    new GLTFLoader().loadAsync('assets/kart.glb').then((gltf) => {
+      this.kartTemplate = gltf.scene;
+      this.kartTemplate.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+      if (this._kartPending) this._swapToKart();
+    }).catch(() => { /* keep the box cars */ });
     window.addEventListener('resize', () => this.resize());
   }
 
@@ -227,6 +240,17 @@ export class World {
     beach.position.set(144, -0.25, 288);
     beach.receiveShadow = true;
     this.scene.add(beach);
+    // Distant islands on the horizon, for depth when the road runs south.
+    const islandMat = new THREE.MeshStandardMaterial({ color: 0x2e5d43, roughness: 1 });
+    const islandSand = new THREE.MeshStandardMaterial({ color: 0xd9b380, roughness: 1 });
+    for (const [ix, iz, ir, ih] of [[60, 350, 26, 9], [150, 420, 34, 12], [235, 355, 22, 7]]) {
+      const isl = new THREE.Mesh(new THREE.ConeGeometry(ir, ih, 9), islandMat);
+      isl.position.set(ix, -0.4 + ih / 2 - 0.5, iz);
+      this.scene.add(isl);
+      const rim = new THREE.Mesh(new THREE.CylinderGeometry(ir * 0.98, ir * 1.06, 1.2, 9), islandSand);
+      rim.position.set(ix, 0.1, iz);
+      this.scene.add(rim);
+    }
   }
 
   _trackFrames() {
@@ -329,6 +353,14 @@ export class World {
     dashGeo.computeVertexNormals();
     this.scene.add(new THREE.Mesh(dashGeo, new THREE.MeshBasicMaterial({ color: 0xffe9a8 })));
 
+    // Rubbered-in racing line: a translucent dark band down the middle of
+    // the road, where the tyres have laid rubber. Sits just above the
+    // asphalt (0.035) so the dashed centre line (0.05) still reads over it.
+    const lineGeo = strip(-1.7, 1.7, () => [0xffffff, 0xffffff], 0.035);
+    this.scene.add(new THREE.Mesh(lineGeo, new THREE.MeshStandardMaterial({
+      color: 0x241a20, transparent: true, opacity: 0.38,
+      roughness: 1, depthWrite: false })));
+
     // Checkered start line at s = 0.
     const chkTex = canvasTexture(64, (g, s) => {
       for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
@@ -376,6 +408,17 @@ export class World {
     barriers.castShadow = true;
     barriers.receiveShadow = true;
     this.scene.add(barriers);
+    // Orange caps on the barriers — a colour accent that reads at speed.
+    const capGeo = new THREE.BoxGeometry(2.44, 0.14, 0.44);
+    const capMat = new THREE.MeshStandardMaterial({ color: 0xe86a1e, roughness: 0.6 });
+    const caps = new THREE.InstancedMesh(capGeo, capMat, spots.length);
+    spots.forEach((s, i) => {
+      e.set(0, -s.a, 0);
+      q.setFromEuler(e);
+      m4.compose(new THREE.Vector3(s.x, 0.97, s.z), q, new THREE.Vector3(1, 1, 1));
+      caps.setMatrixAt(i, m4);
+    });
+    this.scene.add(caps);
 
     // Palms: instanced trunks + instanced fronds, scattered outside the road.
     const palmSpots = [];
@@ -525,9 +568,56 @@ export class World {
     this.camera.lookAt(this._lookAt);
   }
 
+  // Build one car's mesh: the Blender kart when it has loaded, else the
+  // box car fallback. The kart is cloned per car and its "Paint" material
+  // is replaced with a per-car instance in the car's colour.
+  _buildCarMesh(car) {
+    if (!this.kartTemplate) return buildCarMesh(car.color, car.dark);
+    const clone = this.kartTemplate.clone(true);
+    const paintMat = new THREE.MeshStandardMaterial({
+      color: car.color, roughness: 0.35, metalness: 0.25 });
+    clone.traverse((o) => {
+      if (!o.isMesh) return;
+      o.castShadow = true;
+      const ms = Array.isArray(o.material) ? o.material : [o.material];
+      const replaced = ms.map((m) => (m && m.name === 'Paint' ? paintMat : m));
+      o.material = Array.isArray(o.material) ? replaced : replaced[0];
+    });
+    const body = clone.getObjectByName('Body');
+    const helmet = clone.getObjectByName('Helmet');
+    const wheels = [];
+    for (const [name, front] of [['WheelFL', true], ['WheelFR', true],
+                                 ['WheelRL', false], ['WheelRR', false]]) {
+      const mesh = clone.getObjectByName(name);
+      if (!mesh) continue;
+      const steerName = front ? 'Steer' + name.slice(5) : null;
+      const steer = steerName ? clone.getObjectByName(steerName) : mesh;
+      wheels.push({ steer, mesh, front });
+    }
+    clone.userData = { body, wheels, helmet, paint: paintMat };
+    return clone;
+  }
+
+  // Swap box cars for the kart once the GLB has loaded (only used when a
+  // race started before the load finished, e.g. ?shot= auto-start).
+  _swapToKart() {
+    if (!this.kartTemplate || !this._kartPending || !this._raceCars) return;
+    this._kartPending = false;
+    for (const car of this._raceCars) {
+      const old = this.carMeshes.get(car);
+      if (old) this.scene.remove(old);
+      const mesh = this._buildCarMesh(car);
+      this.scene.add(mesh);
+      this.carMeshes.set(car, mesh);
+      this.syncCar(car, 0);
+    }
+  }
+
   addCars(cars) {
+    this._raceCars = cars;
+    this._kartPending = !this.kartTemplate;
     for (const car of cars) {
-      const mesh = buildCarMesh(car.color, car.dark);
+      const mesh = this._buildCarMesh(car);
       this.scene.add(mesh);
       this.carMeshes.set(car, mesh);
       this.syncCar(car, 0);

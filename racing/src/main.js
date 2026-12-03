@@ -228,6 +228,8 @@ resizeFx();
 // rAF clock far slower than wall time). The race sim runs in fixed 1/30 s
 // substeps so race time tracks real time even at low render fps.
 let lastT = performance.now();
+let simAcc = 0; // persistent substep accumulator: leftover frame time
+// carries over, so the sim advances at real time at ANY frame rate.
 let dbgFrames = 0;
 window.__dbg = { frames: 0 };
 function loop() {
@@ -242,14 +244,20 @@ function loop() {
 
   if (scene === 'race' && race && !paused) {
     // Fixed-substep sim: up to 16 x 1/30 s per frame (x SIM).
-    let budget = Math.min(0.5, rawDt) * SIM;
+    // The accumulator is persistent: the old code rebuilt the budget
+    // fresh every frame and threw the leftover away, so at >30 fps a
+    // 16.7 ms frame never reached one 1/30 s step and the sim froze —
+    // countdown stuck on "3" on real 60 Hz displays, while headless
+    // SwiftShader (~1.5 fps) worked fine and hid the bug.
+    simAcc += Math.min(0.5, rawDt) * SIM;
     const step = 1 / 30;
     let n = 0;
-    while (budget >= step && n < 16 * SIM) {
+    while (simAcc >= step && n < 16 * SIM) {
       stepRace(step);
-      budget -= step;
+      simAcc -= step;
       n++;
     }
+    if (n >= 16 * SIM) simAcc = 0; // drop backlog after a long stall
     const p = race.player;
 
     // Countdown display.

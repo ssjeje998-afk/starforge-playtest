@@ -57,6 +57,18 @@ export class RaceState {
       // and starts lap 1, it is not a lap.
       car.armed = car.s < track.total * 0.25;
     }
+    // Position every car on the grid now. stepCar only runs while racing,
+    // so without this the cars sit at x=0,y=0 (world corner) through the
+    // whole countdown: the camera follows the player sprite there instead
+    // of the start line, and no car is visible at the green light. dt=0
+    // moves nothing; it only runs the final positioning block. progress is
+    // restored: back markers' wrapped s would otherwise sort them first
+    // in the tower / gap display before the race starts.
+    for (const car of this.cars) {
+      const progress = car.progress;
+      stepCar(car, { throttle: 0, brake: 0, steer: 0, nitro: false }, track, 0, { baseMax: 380, draft: false });
+      car.progress = progress;
+    }
   }
 
   carAheadOf(car, maxDs, maxDd) {

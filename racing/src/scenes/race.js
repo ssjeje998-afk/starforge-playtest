@@ -97,10 +97,27 @@ export class RaceScene extends Phaser.Scene {
     this.hud = new RaceHud(this, this.race);
     this.hud.showTutorial(1);
 
+    // Split rendering: the follow-cam (zoom 1.7) draws the world; a second
+    // camera at zoom 1 draws the screen-space HUD + vignette. This split is
+    // required, not cosmetic — a scrollFactor-0 object is still scaled by
+    // its camera's zoom, so at 1.7x the HUD was pushed off-screen (top bar
+    // above the viewport, tower off the left, minimap off the right) and its
+    // text rendered 1.7x oversized.
+    const screenSpace = this.children.list.filter((o) => o.scrollFactorX === 0);
+    const world = this.children.list.filter((o) => o.scrollFactorX !== 0);
+    this.uiCam = this.cameras.add(0, 0, 1280, 720);
+    this.uiCam.ignore(world);
+    this.cameras.main.ignore(screenSpace);
+
     this.keys = this.input.keyboard.addKeys('UP,DOWN,LEFT,RIGHT,W,A,S,D,SPACE,P,M,R,L,ENTER');
     this.cameras.main.setBounds(0, 0, WORLD_W, WORLD_H);
-    this.cameras.main.setZoom(0.92);
+    // Follow-cam (third-person feel in 2D): zoomed in tight on the player
+    // car, looking ahead down the road, instead of a zoomed-out map view.
+    // The camera is snapped onto the grid at once — no long sweep across
+    // the map while the countdown runs.
+    this.cameras.main.setZoom(1.7);
     this.cameras.main.startFollow(this.carSprites[0], true, 0.12, 0.12);
+    this.cameras.main.centerOn(this.carSprites[0].x, this.carSprites[0].y);
 
     // Shot staging: put the field where the picture wants it.
     if (this.shot === 'hairpin') this.stageHairpin();
@@ -219,6 +236,13 @@ export class RaceScene extends Phaser.Scene {
       race.update(dt, input);
       if (race.phase === 'finished') break;
     }
+    // Look-ahead: the camera centres on a point ahead of the car along its
+    // heading, so the car sits behind centre and more road is visible in
+    // front of it. (Camera centres on target - followOffset, hence the
+    // minus sign: offset = -heading * LOOK.)
+    const pp = race.player;
+    const LOOK = 150;
+    this.cameras.main.setFollowOffset(-Math.cos(pp.angle) * LOOK, -Math.sin(pp.angle) * LOOK);
     this.handleEvents();
     this.syncSprites(dt);
     this.hud.update(this.time.now);
@@ -294,11 +318,15 @@ export class RaceScene extends Phaser.Scene {
         this.addSkid(car);
       }
       // Speed lines: streaks at the screen edge at high speed (player only).
+      // Spawn inside the camera's visible world rect (viewport / zoom),
+      // not raw screen pixels — at the follow-cam zoom the old 1280x720
+      // numbers put most streaks off-screen.
       if (car.isPlayer && car.v > 330) {
         if (Math.random() < 0.3) {
           const cam = this.cameras.main;
-          const x = cam.scrollX + Math.random() * 1280;
-          const y = cam.scrollY + (Math.random() < 0.5 ? 20 : 700);
+          const vw = 1280 / cam.zoom, vh = 720 / cam.zoom;
+          const x = cam.scrollX + Math.random() * vw;
+          const y = cam.scrollY + (Math.random() < 0.5 ? 16 : vh - 16);
           this.dust.emitParticleAt(x, y, 1);
         }
       }

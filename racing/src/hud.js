@@ -27,8 +27,9 @@ export class RaceHud {
     this.nitroFill = s.rectangle(895, 36, 110, 10, 0x00e5ff, 1).setOrigin(0, 0.5).setScrollFactor(0);
     // Position tower (left).
     this.tower = s.text(14, 70, '', { fontSize: '15px', color: '#ffffff', fontFamily: 'Arial, sans-serif', backgroundColor: 'rgba(20,10,46,0.7)', padding: { x: 8, y: 6 }, lineSpacing: 4 }).setScrollFactor(0);
-    // Minimap (bottom right).
-    this.mapBg = s.rectangle(W - 118, H - 82, 216, 144, 0x140a2e, 0.75).setScrollFactor(0).setStrokeStyle(1, 0xffffff, 0.35);
+    // Minimap (top right, below the top bar): the whole circuit as a
+    // corner map — track outline + live car dots (player highlighted).
+    this.mapBg = s.rectangle(W - 130, 140, 240, 160, 0x140a2e, 0.75).setScrollFactor(0).setStrokeStyle(1, 0xffffff, 0.35);
     this.mapGfx = s.graphics().setScrollFactor(0);
     // Tutorial banner (bottom centre).
     this.tutBg = s.rectangle(W / 2, H - 34, 640, 34, 0x140a2e, 0.85).setScrollFactor(0);
@@ -105,8 +106,9 @@ export class RaceHud {
     g.clear();
     const track = this.race.track;
     const minX = 300, maxX = 3300, minY = 300, maxY = 2000;
-    const ox = W - 216, oy = H - 144;
-    const sx = 196 / (maxX - minX), sy = 124 / (maxY - minY);
+    // Map rect: x 1030-1270, y 60-220 (240x160 box centred at W-130, 140).
+    const ox = W - 250, oy = 60;
+    const sx = 220 / (maxX - minX), sy = 140 / (maxY - minY);
     const px = (x) => ox + 10 + (x - minX) * sx;
     const py = (y) => oy + 10 + (y - minY) * sy;
     g.lineStyle(5, 0x3a3f4a, 1);

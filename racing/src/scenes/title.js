@@ -16,6 +16,11 @@ export class TitleScene extends Phaser.Scene {
 
   preload() {
     this.load.image('title-bg', 'assets/title-bg.png');
+    // The race's big asset (track.png, 3600x2400) is preloaded here, on the
+    // title screen, so clicking START never waits on a download + decode +
+    // GPU upload behind a black screen: RaceScene finds it cached and its
+    // preload skips it (Phaser dedupes by texture key).
+    this.load.image('track', 'assets/track.png');
     this.load.image('car-player', 'assets/car-player.png');
     this.load.image('car-teal', 'assets/car-teal.png');
     this.load.image('car-violet', 'assets/car-violet.png');

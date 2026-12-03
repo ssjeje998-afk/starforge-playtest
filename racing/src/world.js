@@ -3,8 +3,8 @@ import * as THREE from 'three';
 import { GLTFLoader } from '../vendor/three-addons/loaders/GLTFLoader.js';
 import { buildTrack, trackPointAt, obstacles, HALF_WIDTH, PAD_HALF_LEN, PAD_HALF_WID, wrapDelta } from './track.js';
 
-export const SCALE = 0.08; // 1 px of the 2D track = 0.08 world units
-const ROAD_HALF = HALF_WIDTH * SCALE; // 7.6
+export const SCALE = 0.08;
+const ROAD_HALF = HALF_WIDTH * SCALE;
 
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -37,13 +37,12 @@ function radialTexture(inner, outer) {
   return new THREE.CanvasTexture(c);
 }
 
-// Build a low-poly open-wheel-style racer from boxes, facing +X.
 export function buildCarMesh(colorHex, darkHex) {
   const g = new THREE.Group();
   const body = new THREE.Group();
   g.add(body);
-  const paint = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.35, metalness: 0.25 });
-  const dark = new THREE.MeshStandardMaterial({ color: 0x141c2e, roughness: 0.15, metalness: 0.6 });
+  const paint = new THREE.MeshPhysicalMaterial({ color: colorHex, roughness: 0.28, metalness: 0.45, clearcoat: 1, clearcoatRoughness: 0.12 });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x141c2e, roughness: 0.08, metalness: 0.9 });
   const tyre = new THREE.MeshStandardMaterial({ color: 0x0d0d0d, roughness: 0.95 });
   const white = new THREE.MeshStandardMaterial({ color: 0xf5f5f0, roughness: 0.4 });
 
@@ -54,23 +53,18 @@ export function buildCarMesh(colorHex, darkHex) {
     parent.add(m);
     return m;
   };
-  // Main body + nose taper + racing stripe.
   add(new THREE.BoxGeometry(4.4, 0.5, 2.0), paint, 0, 0.55, 0);
   add(new THREE.BoxGeometry(1.3, 0.36, 1.7), paint, 2.2, 0.48, 0);
   add(new THREE.BoxGeometry(4.42, 0.07, 0.5), white, 0, 0.83, 0);
-  // Cockpit glass + driver helmet.
   add(new THREE.BoxGeometry(1.9, 0.5, 1.5), dark, -0.35, 1.0, 0);
   const helmet = add(new THREE.SphereGeometry(0.34, 14, 10),
     new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3 }), -0.25, 1.38, 0);
-  // Rear wing + struts.
   add(new THREE.BoxGeometry(0.16, 0.08, 2.2), paint, -2.15, 1.18, 0);
   add(new THREE.BoxGeometry(0.1, 0.4, 0.1), dark, -2.15, 0.95, 0.7);
   add(new THREE.BoxGeometry(0.1, 0.4, 0.1), dark, -2.15, 0.95, -0.7);
-  // Headlights.
   const lamp = new THREE.MeshStandardMaterial({ color: 0xfff2b0, emissive: 0xffdf6a, emissiveIntensity: 0.9 });
   add(new THREE.BoxGeometry(0.08, 0.16, 0.3), lamp, 2.86, 0.5, 0.55);
   add(new THREE.BoxGeometry(0.08, 0.16, 0.3), lamp, 2.86, 0.5, -0.55);
-  // Wheels with visible spokes (spin shows at speed).
   const wheelGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.36, 14);
   wheelGeo.rotateX(Math.PI / 2);
   const wheels = [];
@@ -111,39 +105,65 @@ export class World {
     this.renderer.shadowMap.enabled = !this.lowFx;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 1.12;
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    // Sunset gradient sky.
     const skyTex = canvasTexture(512, (g, s) => {
       const grad = g.createLinearGradient(0, 0, 0, s);
-      grad.addColorStop(0, '#1d0f3d');
-      grad.addColorStop(0.42, '#5b2166');
-      grad.addColorStop(0.62, '#c94b6d');
-      grad.addColorStop(0.78, '#ff7a3c');
-      grad.addColorStop(1, '#ffc46b');
+      grad.addColorStop(0, '#160a33');
+      grad.addColorStop(0.34, '#4a1e63');
+      grad.addColorStop(0.52, '#a83a6b');
+      grad.addColorStop(0.68, '#ff6a3d');
+      grad.addColorStop(0.84, '#ff9e4d');
+      grad.addColorStop(1, '#ffd27a');
       g.fillStyle = grad;
       g.fillRect(0, 0, s, s);
     });
     skyTex.wrapS = skyTex.wrapT = THREE.ClampToEdgeWrapping;
     this.scene.background = skyTex;
-    this.scene.fog = new THREE.Fog(0x53305a, 150, 560);
+    this.scene.fog = new THREE.Fog(0x5a3458, 140, 640);
+    // Sunset env map (equirect gradient + sun blob, baked once via PMREM)
+    // so paint, glass, sea and barriers pick up warm reflections.
+    const envTex = canvasTexture(512, (g, s) => {
+      const grad = g.createLinearGradient(0, 0, 0, s);
+      grad.addColorStop(0, '#241145');
+      grad.addColorStop(0.45, '#7a2d63');
+      grad.addColorStop(0.58, '#ff7a3c');
+      grad.addColorStop(0.72, '#ffc46b');
+      grad.addColorStop(1, '#2a1a12');
+      g.fillStyle = grad;
+      g.fillRect(0, 0, s, s);
+      const glow = g.createRadialGradient(150, 300, 4, 150, 300, 110);
+      glow.addColorStop(0, 'rgba(255,236,170,1)');
+      glow.addColorStop(0.35, 'rgba(255,150,60,0.55)');
+      glow.addColorStop(1, 'rgba(255,110,40,0)');
+      g.fillStyle = glow;
+      g.fillRect(0, 0, s, s);
+    });
+    envTex.mapping = THREE.EquirectangularReflectionMapping;
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromEquirectangular(envTex).texture;
+    this.scene.environmentIntensity = 0.4;
+    envTex.dispose();
+    pmrem.dispose();
 
     this.camera = new THREE.PerspectiveCamera(62, 1280 / 720, 0.1, 1200);
     this.camera.position.set(90, 20, 130);
     this._camPos = this.camera.position.clone();
     this._lookAt = new THREE.Vector3(112, 0, 156);
 
-    // Warm low sun + purple sky fill.
-    this.sun = new THREE.DirectionalLight(0xffb36b, 2.6);
+    this.sun = new THREE.DirectionalLight(0xff9e50, 2.9);
     this.sun.castShadow = !this.lowFx;
     this.sun.shadow.mapSize.set(1024, 1024);
     const sc = this.sun.shadow.camera;
     sc.left = -80; sc.right = 80; sc.top = 80; sc.bottom = -80; sc.near = 10; sc.far = 500;
     this.sun.shadow.bias = -0.0004;
     this.scene.add(this.sun, this.sun.target);
-    this.scene.add(new THREE.HemisphereLight(0x8a6cff, 0x3a2415, 0.85));
+    this.scene.add(new THREE.HemisphereLight(0x9a6fd0, 0x5a3018, 0.95));
+    const bounce = new THREE.DirectionalLight(0xff8a4d, 0.5);
+    bounce.position.set(-140, 50, -90);
+    this.scene.add(bounce);
 
     this._buildSkyProps();
     this._buildGround();
@@ -156,11 +176,6 @@ export class World {
     this.padMeshes = [];
     this.padGlow = [];
     this.padBeams = [];
-    // The Blender-built sports car (assets/sportscar.glb, made by
-    // tools/make_sportscar.py; it replaced the kart in the 2026-12-03
-    // difficulty round). Loads in the background while the title shows;
-    // cars built before it arrives use the box car and are swapped in
-    // place once it lands, so a fast START never sees a missing model.
     this.carTemplate = null;
     this._carPending = false;
     this._raceCars = null;
@@ -180,28 +195,30 @@ export class World {
     this.renderer.setSize(w, h);
   }
 
-  // ---- static scenery ----
   _buildSkyProps() {
-    // Low sun disc + glow, ahead-east so it sits over the main straight.
     const sunTex = radialTexture('rgba(255,236,170,1)', 'rgba(255,110,40,0)');
     const sun = new THREE.Sprite(new THREE.SpriteMaterial({ map: sunTex, transparent: true, fog: false, depthWrite: false }));
-    sun.position.set(560, 52, 330);
-    sun.scale.set(150, 150, 1);
+    sun.position.set(560, 44, 330);
+    sun.scale.set(185, 185, 1);
     this.scene.add(sun);
-    // Drifting clouds: flattened pink-white blobs.
+    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: sunTex, transparent: true, opacity: 0.45, fog: false, depthWrite: false }));
+    halo.position.set(560, 44, 330);
+    halo.scale.set(340, 340, 1);
+    this.scene.add(halo);
     this.clouds = [];
     const rnd = mulberry32(42);
-    const cloudMat = new THREE.MeshBasicMaterial({ color: 0xffd9c2, transparent: true, opacity: 0.85, fog: false });
+    const cloudMats = [0xffd9c2, 0xffc4a8, 0xffe8d8].map((c) =>
+      new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.7, fog: false }));
     for (let i = 0; i < 14; i++) {
       const cl = new THREE.Group();
       const n = 3 + Math.floor(rnd() * 3);
       for (let j = 0; j < n; j++) {
-        const s = new THREE.Mesh(new THREE.SphereGeometry(6 + rnd() * 7, 10, 8), cloudMat);
+        const s = new THREE.Mesh(new THREE.SphereGeometry(6 + rnd() * 7, 10, 8), cloudMats[i % 3]);
         s.position.set(j * 9 - n * 4 + rnd() * 4, rnd() * 2, rnd() * 6 - 3);
-        s.scale.y = 0.32;
+        s.scale.y = 0.28;
         cl.add(s);
       }
-      cl.position.set(rnd() * 500 - 100, 55 + rnd() * 55, rnd() * 420 - 60);
+      cl.position.set(rnd() * 500 - 100, 48 + rnd() * 48, rnd() * 420 - 60);
       cl.userData.speed = 0.8 + rnd() * 1.2;
       this.scene.add(cl);
       this.clouds.push(cl);
@@ -209,9 +226,6 @@ export class World {
   }
 
   _buildGround() {
-    // Dry coastal ground. It ends at the beach (z=186): the sea used to
-    // start 130 units south and read as a thin band — now the beach is
-    // 30 units off the southern road and the sea fills the horizon.
     const gTex = canvasTexture(256, (g, s) => {
       g.fillStyle = '#b08a5e';
       g.fillRect(0, 0, s, s);
@@ -220,23 +234,34 @@ export class World {
         g.fillStyle = rnd() > 0.5 ? 'rgba(140,100,60,0.25)' : 'rgba(200,160,110,0.25)';
         g.fillRect(rnd() * s, rnd() * s, 2 + rnd() * 3, 2 + rnd() * 3);
       }
+      for (let i = 0; i < 50; i++) {
+        g.fillStyle = rnd() > 0.5 ? 'rgba(120,85,50,0.12)' : 'rgba(215,175,125,0.12)';
+        g.beginPath();
+        g.arc(rnd() * s, rnd() * s, 6 + rnd() * 16, 0, Math.PI * 2);
+        g.fill();
+      }
     });
     gTex.repeat.set(24, 18);
     const ground = new THREE.Mesh(
       new THREE.PlaneGeometry(560, 280),
-      new THREE.MeshStandardMaterial({ map: gTex, roughness: 1 }));
+      new THREE.MeshStandardMaterial({ map: gTex, roughness: 1, envMapIntensity: 0.15 }));
     ground.rotation.x = -Math.PI / 2;
     ground.position.set(144, -0.15, 46);
     ground.receiveShadow = true;
     this.scene.add(ground);
-    // Sea to the south + beach strip. The sea sits ABOVE the ground plane
-    // (y -0.05 vs -0.15) so it is never hidden by it where they overlap.
+    // Sea y -0.05 sits above ground y -0.15, so it is never hidden.
     const sea = new THREE.Mesh(
       new THREE.PlaneGeometry(560, 260),
-      new THREE.MeshStandardMaterial({ color: 0x1e4d6e, roughness: 0.18, metalness: 0.35 }));
+      new THREE.MeshStandardMaterial({ color: 0x27607f, roughness: 0.12, metalness: 0.55, envMapIntensity: 0.9 }));
     sea.rotation.x = -Math.PI / 2;
     sea.position.set(144, -0.05, 334);
     this.scene.add(sea);
+    const glitter = new THREE.Mesh(
+      new THREE.PlaneGeometry(230, 26),
+      new THREE.MeshBasicMaterial({ color: 0xffb36b, transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, depthWrite: false }));
+    glitter.rotation.x = -Math.PI / 2;
+    glitter.position.set(280, 0.02, 320);
+    this.scene.add(glitter);
     const beach = new THREE.Mesh(
       new THREE.PlaneGeometry(560, 18),
       new THREE.MeshStandardMaterial({ color: 0xd9b380, roughness: 1 }));
@@ -244,7 +269,18 @@ export class World {
     beach.position.set(144, -0.1, 195);
     beach.receiveShadow = true;
     this.scene.add(beach);
-    // Distant islands on the horizon, for depth when the road runs south.
+    const wet = new THREE.Mesh(
+      new THREE.PlaneGeometry(560, 4),
+      new THREE.MeshStandardMaterial({ color: 0x9a7a52, roughness: 0.55 }));
+    wet.rotation.x = -Math.PI / 2;
+    wet.position.set(144, -0.08, 200);
+    this.scene.add(wet);
+    const foam = new THREE.Mesh(
+      new THREE.PlaneGeometry(560, 2.5),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.28, depthWrite: false }));
+    foam.rotation.x = -Math.PI / 2;
+    foam.position.set(144, 0.0, 204.5);
+    this.scene.add(foam);
     const islandMat = new THREE.MeshStandardMaterial({ color: 0x2e5d43, roughness: 1 });
     const islandSand = new THREE.MeshStandardMaterial({ color: 0xd9b380, roughness: 1 });
     for (const [ix, iz, ir, ih] of [[60, 350, 26, 9], [150, 420, 34, 12], [235, 355, 22, 7]]) {
@@ -302,25 +338,32 @@ export class World {
       return geo;
     };
 
-    // Asphalt with a noise texture.
     const asphaltTex = canvasTexture(128, (g, s) => {
       g.fillStyle = '#ffffff';
       g.fillRect(0, 0, s, s);
+      g.fillStyle = 'rgba(18,16,20,0.13)';
+      g.fillRect(0.42 * s, 0, 0.06 * s, s);
+      g.fillRect(0.52 * s, 0, 0.06 * s, s);
       const rnd = mulberry32(11);
       for (let i = 0; i < 1500; i++) {
         const v = 150 + Math.floor(rnd() * 60);
         g.fillStyle = `rgb(${v},${v},${v + 8})`;
         g.fillRect(rnd() * s, rnd() * s, 2, 2);
       }
+      for (let i = 0; i < 24; i++) {
+        g.fillStyle = rnd() > 0.5 ? 'rgba(20,20,26,0.10)' : 'rgba(210,210,220,0.08)';
+        g.beginPath();
+        g.arc(rnd() * s, rnd() * s, 4 + rnd() * 10, 0, Math.PI * 2);
+        g.fill();
+      }
     });
     asphaltTex.repeat.set(1, 1);
     const roadGeo = strip(-ROAD_HALF, ROAD_HALF, () => [0xffffff, 0xffffff], 0.0, 10);
     const road = new THREE.Mesh(roadGeo, new THREE.MeshStandardMaterial({
-      color: 0x3a3a46, map: asphaltTex, roughness: 0.92 }));
+      color: 0x3a3a46, map: asphaltTex, roughness: 0.85, envMapIntensity: 0.3 }));
     road.receiveShadow = true;
     this.scene.add(road);
 
-    // Red/white curbs on both edges.
     const curbMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 });
     for (const side of [1, -1]) {
       const a = side * ROAD_HALF, b = side * (ROAD_HALF + 1.7);
@@ -330,13 +373,11 @@ export class World {
       curb.receiveShadow = true;
       this.scene.add(curb);
     }
-    // Solid white edge lines.
     const edgeMat = new THREE.MeshBasicMaterial({ color: 0xf2ede2 });
     for (const side of [1, -1]) {
       const geo = strip(side * (ROAD_HALF - 0.5), side * (ROAD_HALF - 0.15), () => [0xffffff, 0xffffff], 0.04);
       this.scene.add(new THREE.Mesh(geo, edgeMat));
     }
-    // Dashed centre line.
     const dashPos = [], dashIdx = [];
     let v = 0;
     for (let i = 0; i < n; i++) {
@@ -357,14 +398,15 @@ export class World {
     dashGeo.computeVertexNormals();
     this.scene.add(new THREE.Mesh(dashGeo, new THREE.MeshBasicMaterial({ color: 0xffe9a8 })));
 
-    // Rubbered-in racing line: a translucent dark band down the middle
-    // of the road, where the tyres have laid rubber.
-    const lineGeo = strip(-1.7, 1.7, () => [0xffffff, 0xffffff], 0.035);
+    const lineGeo = strip(-1.7, 1.7, (i, dist) => {
+      const s = 0.72 + 0.28 * Math.abs(Math.sin(dist * 0.13 + 1.7));
+      const c = Math.floor(255 * s);
+      return [(c << 16) | (c << 8) | c, (c << 16) | (c << 8) | c];
+    }, 0.035);
     this.scene.add(new THREE.Mesh(lineGeo, new THREE.MeshStandardMaterial({
-      color: 0x241a20, transparent: true, opacity: 0.38,
+      color: 0x241a20, transparent: true, opacity: 0.38, vertexColors: true,
       roughness: 1, depthWrite: false })));
 
-    // Checkered start line at s = 0.
     const chkTex = canvasTexture(64, (g, s) => {
       for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
         g.fillStyle = (x + y) % 2 ? '#111111' : '#f5f5f0';
@@ -387,7 +429,6 @@ export class World {
     const pts = this._frames;
     const n = pts.length;
 
-    // Barriers: instanced boxes hugging both edges of the whole circuit.
     const barrierGeo = new THREE.BoxGeometry(2.4, 0.9, 0.4);
     const barrierMat = new THREE.MeshStandardMaterial({ color: 0xe8e2d4, roughness: 0.7 });
     const spots = [];
@@ -410,8 +451,9 @@ export class World {
     });
     barriers.castShadow = true;
     barriers.receiveShadow = true;
+    const bc = new THREE.Color();
+    spots.forEach((s, i) => barriers.setColorAt(i, bc.setScalar(0.88 + rnd() * 0.12)));
     this.scene.add(barriers);
-    // Orange caps on the barriers.
     const capGeo = new THREE.BoxGeometry(2.44, 0.14, 0.44);
     const capMat = new THREE.MeshStandardMaterial({ color: 0xe86a1e, roughness: 0.6 });
     const caps = new THREE.InstancedMesh(capGeo, capMat, spots.length);
@@ -423,24 +465,20 @@ export class World {
     });
     this.scene.add(caps);
 
-    // Palms, scattered outside the road.
     const palmSpots = [];
     for (let i = 0; i < n; i += 9) {
       const p = pts[i];
       const side = rnd() > 0.5 ? 1 : -1;
       const off = side * (ROAD_HALF + 6 + rnd() * 14);
       const x = p.x + p.lx * off, z = p.z + p.lz * off;
-      if (z > 165 || x < 4 || x > 284 || z < 4 || z > 188) continue; // keep off the sea/beach/edges
-      if (Math.abs(x - 112) < 26 && Math.abs(z - 128) < 12) continue; // grandstand clearing
+      if (z > 165 || x < 4 || x > 284 || z < 4 || z > 188) continue;
+      if (Math.abs(x - 112) < 26 && Math.abs(z - 128) < 12) continue;
       palmSpots.push({ x, z, h: 5.5 + rnd() * 3, lean: (rnd() - 0.5) * 0.2 });
     }
     const trunkGeo = new THREE.CylinderGeometry(0.22, 0.38, 1, 7);
     trunkGeo.translate(0, 0.5, 0);
     const trunkMat = new THREE.MeshStandardMaterial({ color: 0x7a5230, roughness: 1 });
     const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, palmSpots.length);
-    // Fronds are tapered cone blades (wide at the trunk, sharp at the
-    // tip), flattened and drooped — not flat planks. Two rings alternate:
-    // an upper ring angled up, a lower ring drooping further.
     const frondGeo = new THREE.ConeGeometry(0.55, 3.8, 4);
     frondGeo.rotateZ(-Math.PI / 2);
     frondGeo.scale(1, 0.22, 1);
@@ -465,7 +503,6 @@ export class World {
     fronds.castShadow = true;
     this.scene.add(trunks, fronds);
 
-    // Broadleaf trees (round canopy) for variety, every 13th sample.
     const broad = [];
     for (let i = 4; i < n; i += 13) {
       const p = pts[i];
@@ -491,8 +528,6 @@ export class World {
     bTrunks.castShadow = true; canopies.castShadow = true;
     this.scene.add(bTrunks, canopies);
 
-    // Obstacles on the road (from track.js): the visible hazard IS the
-    // collision zone in race.js. Cones orange, rocks dark grey.
     const obs = obstacles(this.track);
     const mkObs = (geo, mat, list) => {
       const m = new THREE.InstancedMesh(geo, mat, list.length);
@@ -511,7 +546,6 @@ export class World {
     mkObs(new THREE.ConeGeometry(0.5, 1.2, 8), new THREE.MeshStandardMaterial({ color: 0xff6a00, roughness: 0.6 }), obs.filter((o) => o.k === 0));
     mkObs(new THREE.DodecahedronGeometry(0.9, 0), new THREE.MeshStandardMaterial({ color: 0x4a4a52, roughness: 1, flatShading: true }), obs.filter((o) => o.k === 1));
 
-    // Grandstand, north side of the start straight.
     const stand = new THREE.Group();
     const concrete = new THREE.MeshStandardMaterial({ color: 0xcfc8bd, roughness: 0.9 });
     const roofMat = new THREE.MeshStandardMaterial({ color: 0xff7a1a, roughness: 0.6 });
@@ -530,7 +564,6 @@ export class World {
       post.position.set(px, 4.8, -9);
       stand.add(post);
     }
-    // Crowd dots on the tiers.
     const crowdGeo = new THREE.BoxGeometry(0.7, 0.9, 0.7);
     const crowdMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8 });
     const crowd = new THREE.InstancedMesh(crowdGeo, crowdMat, 120);
@@ -548,7 +581,6 @@ export class World {
     stand.position.set(112, 0, 122);
     this.scene.add(stand);
 
-    // Start gantry: posts + beam + checkered banner across the road at s=0.
     const p0 = pts[0];
     const gantry = new THREE.Group();
     const postMat = new THREE.MeshStandardMaterial({ color: 0x222233, roughness: 0.6, metalness: 0.4 });
@@ -577,11 +609,6 @@ export class World {
     this.scene.add(gantry);
   }
 
-  // The landmark: a red-and-white lighthouse on the beach at the south
-  // end of the west straight — exactly where the cover shot looks when
-  // the car heads south toward the sea. One glance has to read "sunset
-  // coast": lighthouse + sea + low sun do that. Its beam sweeps slowly,
-  // so the landmark is alive in motion as well as in stills.
   _buildLighthouse() {
     const g = new THREE.Group();
     const white = new THREE.MeshStandardMaterial({ color: 0xf5f5f0, roughness: 0.7 });
@@ -607,10 +634,15 @@ export class World {
       new THREE.MeshStandardMaterial({ color: 0xffdf6a, emissive: 0xffdf6a, emissiveIntensity: 2 }));
     lamp.position.set(0, 23, 0);
     g.add(lamp);
+    const lampGlow = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: radialTexture('rgba(255,223,106,0.9)', 'rgba(255,223,106,0)'),
+      transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending }));
+    lampGlow.position.set(0, 23, 0);
+    lampGlow.scale.set(14, 14, 1);
+    g.add(lampGlow);
     add(new THREE.ConeGeometry(2.2, 1.8, 12), dark, 0, 25.2, 0);
     g.position.set(30, 0, 195);
     this.scene.add(g);
-    // Rotating beam: two opposite cones, apex at the lamp, widening out.
     const beamMat = new THREE.MeshBasicMaterial({
       color: 0xffe9a8, transparent: true, opacity: 0.13,
       blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
@@ -618,7 +650,7 @@ export class World {
     const beam = new THREE.Group();
     const coneGeo = new THREE.ConeGeometry(4.5, 46, 10);
     const beamA = new THREE.Mesh(coneGeo, beamMat);
-    beamA.rotation.z = Math.PI / 2; // apex toward -X, base toward +X
+    beamA.rotation.z = Math.PI / 2;
     beamA.position.x = 23;
     const beamB = new THREE.Mesh(coneGeo, beamMat);
     beamB.rotation.z = -Math.PI / 2;
@@ -630,7 +662,6 @@ export class World {
   }
 
   _buildParticles() {
-    // Drift smoke: pooled sprites with a soft radial texture.
     this.smokeTex = radialTexture('rgba(220,220,220,0.85)', 'rgba(220,220,220,0)');
     this.smokePool = [];
     for (let i = 0; i < 48; i++) {
@@ -641,10 +672,9 @@ export class World {
       this.scene.add(sp);
       this.smokePool.push(sp);
     }
-    // Nitro flames: pooled additive cones at the exhausts.
     this.flamePool = [];
     const flameGeo = new THREE.ConeGeometry(0.34, 1.5, 8);
-    flameGeo.rotateZ(Math.PI / 2); // point backwards (-X)
+    flameGeo.rotateZ(Math.PI / 2);
     for (let i = 0; i < 16; i++) {
       const f = new THREE.Mesh(flameGeo, new THREE.MeshBasicMaterial({
         color: 0xffa62b, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
@@ -655,7 +685,6 @@ export class World {
     }
   }
 
-  // ---- cars ----
   clearCars() {
     for (const mesh of this.carMeshes.values()) this.scene.remove(mesh);
     this.carMeshes.clear();
@@ -667,7 +696,6 @@ export class World {
     this.padBeams = [];
   }
 
-  // Snap the chase camera behind a car immediately (race start: no sweep).
   snapCamera(car) {
     const fwd = new THREE.Vector3(Math.cos(car.angle), 0, Math.sin(car.angle));
     const pos = new THREE.Vector3(car.x * SCALE, 0, car.y * SCALE);
@@ -677,14 +705,11 @@ export class World {
     this.camera.lookAt(this._lookAt);
   }
 
-  // Build one car's mesh: the Blender sports car when loaded, else the
-  // box car fallback. The GLB is cloned per car and its "Paint" material
-  // is replaced with a per-car instance in the car's colour.
   _buildCarMesh(car) {
     if (!this.carTemplate) return buildCarMesh(car.color, car.dark);
     const clone = this.carTemplate.clone(true);
-    const paintMat = new THREE.MeshStandardMaterial({
-      color: car.color, roughness: 0.35, metalness: 0.25 });
+    const paintMat = new THREE.MeshPhysicalMaterial({
+      color: car.color, roughness: 0.28, metalness: 0.45, clearcoat: 1, clearcoatRoughness: 0.12 });
     clone.traverse((o) => {
       if (!o.isMesh) return;
       o.castShadow = true;
@@ -707,8 +732,6 @@ export class World {
     return clone;
   }
 
-  // Swap box cars for the sports car once the GLB has loaded (only used
-  // when a race started before the load finished, e.g. ?shot= auto-start).
   _swapToCar() {
     if (!this.carTemplate || !this._carPending || !this._raceCars) return;
     this._carPending = false;
@@ -739,12 +762,10 @@ export class World {
     mesh.position.set(car.x * SCALE, 0, car.y * SCALE);
     mesh.rotation.y = -car.angle;
     const u = mesh.userData;
-    // Roll into corners, pitch on accel/brake — subtle, keeps the car planted.
     const rollTarget = THREE.MathUtils.clamp(-car.vd * 0.0009, -0.09, 0.09);
     const pitchTarget = THREE.MathUtils.clamp(-car.v * 0.00002, -0.03, 0.03);
     u.body.rotation.x = rollTarget;
     u.body.rotation.z = pitchTarget;
-    // Wheels: front steer yaw + spin from speed.
     const steerYaw = THREE.MathUtils.clamp(car.vd * 0.0012, -0.4, 0.4);
     for (const w of u.wheels) {
       if (w.front) w.steer.rotation.y = -steerYaw;
@@ -753,7 +774,6 @@ export class World {
   }
 
   addPads(pads) {
-    // The pad IS the pickup zone (PAD_HALF_LEN x PAD_HALF_WID).
     const chevTex = canvasTexture(256, (g, s) => {
       g.fillStyle = '#003a3a';
       g.fillRect(0, 0, s, s);
@@ -768,8 +788,8 @@ export class World {
       }
     });
     const glowTex = radialTexture('rgba(0,255,240,0.9)', 'rgba(0,255,240,0)');
-    const padLen = PAD_HALF_LEN * 2 * SCALE; // 5.44 world units
-    const padWid = PAD_HALF_WID * 2 * SCALE; // 9.6 world units
+    const padLen = PAD_HALF_LEN * 2 * SCALE;
+    const padWid = PAD_HALF_WID * 2 * SCALE;
     for (const pad of pads) {
       const p = trackPointAt(this.track, pad.s);
       const x = (p.x - Math.sin(p.angle) * pad.d) * SCALE;
@@ -788,7 +808,6 @@ export class World {
       glow.position.set(x, 0.8, z);
       glow.scale.set(13, 7, 1);
       this.scene.add(glow);
-      // Light beam above the pad, so the pickup reads from far away.
       const beam = new THREE.Sprite(new THREE.SpriteMaterial({
         map: glowTex, transparent: true, opacity: 0.18, depthWrite: false,
         blending: THREE.AdditiveBlending }));
@@ -801,15 +820,12 @@ export class World {
     }
   }
 
-  // Flash a car (paint emissive kick, decays in syncCar): the pickup /
-  // boost moment lands on the car itself, not just in the HUD.
   flashCar(car) {
     const mesh = this.carMeshes.get(car);
     if (!mesh || !mesh.userData.paint) return;
     mesh.userData.flashT = 0.45;
   }
 
-  // ---- effects ----
   _spawnSmoke(x, y, z, strength = 1) {
     const sp = this.smokePool.find((s) => !s.visible);
     if (!sp) return;
@@ -837,13 +853,10 @@ export class World {
     f.userData.life = 0;
     f.userData.max = 0.14 + Math.random() * 0.1;
     f.userData.boost = boost;
-    f.userData.spark = false; // a reused spark sprite is a plain flame now
+    f.userData.spark = false;
     f.material.color.setHex(boost ? 0xffd23e : 0xff7a1a);
   }
 
-  // Barrier-clip spark: one pale-yellow flicker at the car's outer side
-  // (the side that hit the barrier). Reuses the flame pool — a spark is
-  // a short-lived flame sprite with a pale colour.
   _spawnSpark(car) {
     const f = this.flamePool.find((fl) => !fl.visible);
     if (!f) return;
@@ -857,7 +870,7 @@ export class World {
     f.userData.life = 0;
     f.userData.max = 0.25 + Math.random() * 0.15;
     f.userData.boost = false;
-    f.userData.spark = true; // big + long-lived: must read at chase-cam distance
+    f.userData.spark = true;
     f.material.color.setHex(0xffc93e);
   }
 
@@ -878,24 +891,16 @@ export class World {
     this.camMode = mode;
   }
 
-  // ---- per-frame ----
-  // dt: clamped step for animation; rawDt: wall-clock frame time, used for
-  // camera follow so the camera cannot lag a whole corner behind at low fps.
   update(dt, race, playerInput, rawDt = dt) {
     this.time += dt;
     const player = race ? race.player : null;
 
-    // Clouds drift.
     for (const cl of this.clouds) {
       cl.position.x += cl.userData.speed * dt;
       if (cl.position.x > 480) cl.position.x = -140;
     }
-    // Lighthouse beam sweeps.
     if (this.lighthouseBeam) this.lighthouseBeam.rotation.y += dt * 0.45;
-    // Pickup / boost flash: the paint flares in its OWN colour and decays
-    // over 0.45 s of WALL time (rawDt). A cyan flash on orange paint adds
-    // to white (the car blew out in every shot), and decaying on the
-    // clamped render dt stretched the flash to ~6 s in headless.
+    // Flash decays on wall time (rawDt), not sim dt.
     for (const mesh of this.carMeshes.values()) {
       const u = mesh.userData;
       if (!u.paint) continue;
@@ -909,8 +914,6 @@ export class World {
       }
     }
 
-    // Nitro pads pulse, each on its own phase so the circuit reads as a
-    // string of beacons rather than one blinking slab.
     for (let i = 0; i < this.padMeshes.length; i++) {
       const ph = this.time * 4 + i * 1.3;
       this.padMeshes[i].material.emissiveIntensity = 1.2 + Math.sin(ph) * 0.55;
@@ -921,7 +924,6 @@ export class World {
     if (race) {
       for (const car of race.cars) {
         this.syncCar(car, dt);
-        // Drift smoke at the rear wheels; thicker while the drift meter charges.
         const drifting = car.drift > 0.55 && car.v > 240;
         if (drifting || car.offTrack) {
           const mesh = this.carMeshes.get(car);
@@ -932,11 +934,7 @@ export class World {
             if (car.driftCharge > 0.5) this._spawnSmoke(rear.x, 0.5, rear.z, 1);
           }
         }
-        // Barrier-clip sparks: while a car rides the runoff mid-mistake
-        // it keeps throwing sparks off its outer side — the mistake stays
-        // visible for its whole duration, not just the first frame.
         if (car.mistakeT > 0 && car.offTrack) this._spawnSpark(car);
-        // Nitro / drift-boost flames.
         if (car.nitroActive || car.driftBoostT > 0) {
           this._spawnFlame(car, car.driftBoostT > 0);
           if (car.isPlayer && Math.random() < 0.5) this._spawnFlame(car, car.driftBoostT > 0);
@@ -944,7 +942,6 @@ export class World {
       }
     }
 
-    // Smoke lifecycle.
     for (const sp of this.smokePool) {
       if (!sp.visible) continue;
       const u = sp.userData;
@@ -956,7 +953,6 @@ export class World {
       sp.scale.set(sc, sc, 1);
       sp.material.opacity = 0.6 * (1 - k) * u.strength;
     }
-    // Flame lifecycle.
     for (const f of this.flamePool) {
       if (!f.visible) continue;
       const u = f.userData;
@@ -973,10 +969,6 @@ export class World {
     this.renderer.render(this.scene, this.camera);
   }
 
-  // Camera lean (code-study pattern 9: the camera is part of the UI):
-  // when a rival is close ahead, bias the look target a little toward
-  // them, so the camera shows what you are chasing. The bias is small
-  // (at most `maxLean` world units) and fades with distance.
   _leanLook(look, race, player, maxLean) {
     if (!race || !player) return;
     const threat = race.carAheadOf(player, 260, 200);
@@ -985,13 +977,9 @@ export class World {
     const k = Math.max(0, 1 - ds / 260);
     const lateral = THREE.MathUtils.clamp((threat.d - player.d) * SCALE, -2, 2);
     const left = new THREE.Vector3(-Math.sin(player.angle), 0, Math.cos(player.angle));
-    // lateral is ±2 at most, so lateral/2 * k * maxLean caps at maxLean.
     look.addScaledVector(left, (lateral / 2) * k * maxLean);
   }
 
-  // Orbit pose for a given orbitT (shared by the flyover and the snap):
-  // the camera glides along the circuit, looking 260 px ahead. The
-  // first ~600 px glide low and close past the parked grid cars.
   _orbitPose(orbitT) {
     const s = ((orbitT - 400) % this.track.total + this.track.total) % this.track.total;
     const p = trackPointAt(this.track, s);
@@ -999,10 +987,7 @@ export class World {
     const showK = Math.min(1, orbitT / 600);
     const side = 60 + (260 - 60) * showK;
     const height = 6 + (17 - 6) * showK;
-    // The title panel hugs the LEFT, so the road must sit in the open
-    // RIGHT half: shift the look point 120 px to the LEFT of the road.
-    // Without this the road is centred and the parked grid cars hide
-    // behind the panel.
+    // Title panel covers the left half: look 120px left of the road.
     const lookOff = 120;
     const lx = Math.sin(p.angle) * lookOff;
     const ly = -Math.cos(p.angle) * lookOff;
@@ -1014,12 +999,6 @@ export class World {
     };
   }
 
-  // Snap the title camera to the orbit start (400 px before the start
-  // line, low and close past the grid) and restart the flyover there.
-  // The camera used to lerp in from its spawn point, so the title's first
-  // seconds showed a slow glide from the wrong side of the map — and at
-  // low frame rates the lerp never caught the orbit. Snapping makes the
-  // first frame already show the cars, at any frame rate.
   snapOrbit() {
     this.orbitT = 0;
     const { desired, look } = this._orbitPose(0);
@@ -1033,9 +1012,6 @@ export class World {
     const cam = this.camera;
     let desired, look;
     if (this.camMode === 'orbit' || !player) {
-      // Title flyover: glide along the circuit, looking ahead down the road.
-      // The orbit starts 400 px BEFORE the start line, so the five parked
-      // grid cars stay ahead in frame for the first ~15 s.
       this.orbitT += dt * 26;
       ({ desired, look } = this._orbitPose(this.orbitT));
       const k = 1 - Math.exp(-1.2 * dt);
@@ -1051,7 +1027,6 @@ export class World {
       this._camPos.lerp(desired, k);
       this._lookAt.lerp(look, k);
     } else {
-      // Chase: behind and above the player car, looking ahead down the road.
       const fwd = new THREE.Vector3(Math.cos(player.angle), 0, Math.sin(player.angle));
       const pos = new THREE.Vector3(player.x * SCALE, 0, player.y * SCALE);
       desired = pos.clone().addScaledVector(fwd, -11).add(new THREE.Vector3(0, 4.4, 0));
@@ -1062,7 +1037,6 @@ export class World {
       this._lookAt.lerp(look, k);
     }
 
-    // Screen shake.
     let sx = 0, sy = 0;
     if (this.shakeT > 0) {
       this.shakeT -= dt;
@@ -1073,7 +1047,6 @@ export class World {
     cam.position.copy(this._camPos).add(new THREE.Vector3(sx, sy, 0));
     cam.lookAt(this._lookAt);
 
-    // FOV: speed stretch + boost kick.
     const speedRatio = player ? Math.min(1, Math.max(0, player.v) / 500) : 0;
     this.fovKick = Math.max(0, this.fovKick - dt * 22);
     const targetFov = 62 + speedRatio * 7 + this.fovKick;
@@ -1082,10 +1055,9 @@ export class World {
       cam.updateProjectionMatrix();
     }
 
-    // Sun + shadow frustum follow the player so shadows stay crisp.
     if (player) {
       const px = player.x * SCALE, pz = player.y * SCALE;
-      this.sun.position.set(px + 90, 110, pz + 60);
+      this.sun.position.set(px + 135, 62, pz + 88);
       this.sun.target.position.set(px, 0, pz);
     }
   }

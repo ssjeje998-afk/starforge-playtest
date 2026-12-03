@@ -18,6 +18,7 @@ const SHOT = params.get('shot') || '';
 const world = new World($('gl'));
 const hud = new Hud();
 const sound = new SoundEngine();
+window.__sound = sound;
 
 let scene = 'title'; // title | race | results
 let race = null;
@@ -44,7 +45,8 @@ window.addEventListener('keydown', (e) => {
     else if (scene === 'results') startRace();
   }
   if (e.code === 'KeyP' && scene === 'race') togglePause();
-  if (e.code === 'KeyM') sound.setMuted(!sound.muted);
+  if (e.code === 'KeyM') sound.setMusicOn(!sound.musicOn);
+  if (e.code === 'KeyN') sound.setSfxOn(!sound.sfxOn);
   if (e.code === 'KeyR' && (scene === 'race' || scene === 'results')) startRace();
   if (e.code === 'KeyC' && scene === 'race') toggleCamera();
   if (e.code === 'KeyL') {
@@ -91,17 +93,16 @@ function playerInput() {
 }
 
 function stageRace(r) {
-  // Verification staging: drop the field mid-race at a real corner / in a draft.
+  // Staging: drop the field mid-race at a real corner / in a draft.
   const track = r.track;
   if (SHOT === 'hairpin') {
-    // Tightest corner on the circuit.
     let bestS = 0, bestC = 0;
     for (let s = 0; s < track.total; s += 40) {
       const c = Math.abs(trackCurvatureAt(track, s));
       if (c > bestC) { bestC = c; bestS = s; }
     }
     const base = bestS - 260;
-    // Player mid-pack (P3) so the cover shot chases rivals ahead.
+    // Player P3, so the shot chases rivals ahead.
     const offsets = [180, 0, 90, 270, 360];
     r.cars.forEach((car, i) => {
       car.s = ((base - offsets[i]) % track.total + track.total) % track.total;
@@ -112,19 +113,14 @@ function stageRace(r) {
       car.v = 260;
     });
   } else if (SHOT === 'mistake') {
-    // Hairpin: lead rival just ahead of the player, about to clip the
-    // barrier — the race fires that rival's mistake at the green light,
-    // so the shot shows the wide car + sparks + toast, i.e. WHY the
-    // rival dropped back.
+    // Hairpin: the lead rival clips the barrier at the green light, so the shot shows why it dropped back.
     let bestS = 0, bestC = 0;
     for (let s = 0; s < track.total; s += 40) {
       const c = Math.abs(trackCurvatureAt(track, s));
       if (c > bestC) { bestC = c; bestS = s; }
     }
     const base = bestS - 700;
-    // Player 500 px behind the lead rival: at the mistake pace the pass
-    // takes ~4 s, so the slow headless capture still lands while the
-    // rival is ahead, wide and sparking.
+    // Player 500 px behind: at mistake pace the pass takes ~4 s, so the slow capture still lands while the rival is ahead.
     const offsets = [500, 0, 90, 270, 360];
     r.cars.forEach((car, i) => {
       car.s = ((base - offsets[i]) % track.total + track.total) % track.total;
@@ -134,18 +130,14 @@ function stageRace(r) {
       car.lapStart = 0;
       car.v = 260;
     });
-    // Lead rival already wide in the runoff (past HALF_WIDTH 95) so the
-    // framing is right even before the sim starts moving it.
+    // Lead rival already wide in the runoff, so the framing is right before the sim moves.
     const lead = r.cars[1];
     lead.d = (Math.sign(trackCurvatureAt(track, lead.s)) || 1) * 130;
-    // Staging pace: the rival holds 0.85x while mistaking (real races
-    // use 0.65x), so it stays ahead for the whole slow capture.
+    // Staging pace 0.85x (real races 0.65x), so it stays ahead for the slow capture.
     lead.mistakeTarget = 0.85;
     r.stageMistake = lead;
   } else if (SHOT === 'coast') {
-    // West straight, heading SOUTH toward the sea: the chase cam looks
-    // down the road at the beach, the sea and the islands, with the
-    // sunset ahead-left — the cover shot must read "sunset coast".
+    // West straight, heading SOUTH: chase cam looks at beach, sea, islands, sunset ahead-left.
     const base = 6450;
     const offsets = [180, 0, 90, 270, 360];
     r.cars.forEach((car, i) => {
@@ -166,7 +158,7 @@ function stageRace(r) {
       car.lapStart = 0;
       car.v = 300;
     });
-    // Player last on the grid order but placed directly behind the leader.
+    // Player last on the grid but placed right behind the leader.
     const p = r.player;
     p.s = ((r.cars[1].s - 110) % track.total + track.total) % track.total;
     p.d = r.cars[1].d;
@@ -210,10 +202,7 @@ function toTitle() {
   world.setCamMode('orbit');
   world.snapOrbit();
   world.clearCars();
-  // Park the five sports cars on the grid behind the title panel: the
-  // orbit flyover passes the start line, so the title screen previews
-  // the cars instead of an empty track. (A staging RaceState only — its
-  // cars are placed on the grid by the constructor; it never runs.)
+  // Park the five sports cars on the grid so the orbit flyover previews cars, not an empty track. (Staging RaceState only; it never runs.)
   const grid = new RaceState(world.track, difficulty);
   world.addCars(grid.cars);
   hud.showTitle();
@@ -231,7 +220,7 @@ function showResults() {
   hud.showResults(race, fresh);
 }
 
-// ---- speed lines: 2D overlay canvas, streaks at the screen edges ----
+// Speed lines: 2D overlay canvas, streaks at the screen edges.
 const fx = $('fx');
 const fxCtx = fx.getContext('2d');
 let streaks = [];
@@ -241,8 +230,7 @@ function drawSpeedLines(dt, speedRatio, boosting) {
   if (speedRatio < 0.45) { streaks = []; return; }
   const spawnRate = (boosting ? 26 : 8) * speedRatio;
   if (Math.random() < spawnRate * dt) {
-    // Extreme screen edges only: a streak mid-frame reads as a glitch
-    // in a still screenshot.
+    // Edges only: a mid-frame streak reads as a glitch in a still.
     const edge = Math.random() > 0.5 ? 'left' : 'right';
     streaks.push({
       x: edge === 'left' ? Math.random() * W * 0.06 : W - Math.random() * W * 0.06,
@@ -274,9 +262,7 @@ window.addEventListener('resize', resizeFx);
 resizeFx();
 
 // ---- main loop ----
-// Wall-clock dt (not the rAF timestamp: headless SwiftShader advances the
-// rAF clock far slower than wall time). The race sim runs in fixed 1/30 s
-// substeps so race time tracks real time even at low render fps.
+// Wall-clock dt (headless SwiftShader advances the rAF clock far slower than wall time); the sim runs in fixed 1/30 s substeps.
 let lastT = performance.now();
 let simAcc = 0; // persistent substep accumulator: leftover frame time
 // carries over, so the sim advances at real time at ANY frame rate.
@@ -293,12 +279,7 @@ function loop() {
   if (dt > 0) fpsEMA += (1 / Math.max(dt, 1e-3) - fpsEMA) * 0.02;
 
   if (scene === 'race' && race && !paused) {
-    // Fixed-substep sim: up to 16 x 1/30 s per frame (x SIM). The
-    // accumulator is persistent: the old code rebuilt the budget fresh
-    // every frame and threw the leftover away, so at >30 fps a 16.7 ms
-    // frame never reached one 1/30 s step and the sim froze — countdown
-    // stuck on "3" on real 60 Hz displays, while headless (~1.5 fps)
-    // worked fine and hid the bug.
+    // Fixed substeps, persistent accumulator: the old code rebuilt the budget each frame and dropped the leftover, so at >30 fps a 16.7 ms frame never reached one 1/30 s step and the sim froze — countdown stuck on "3" on real 60 Hz displays.
     simAcc += Math.min(0.5, rawDt) * SIM;
     const step = 1 / 30;
     let n = 0;
@@ -348,8 +329,7 @@ function loop() {
     hud.update(race, dt);
     drawSpeedLines(dt, Math.min(1, Math.max(0, p.v) / 500), p.nitroActive || p.driftBoostT > 0);
   } else {
-    // Title / results / pause: no speed lines, and never leave a frozen
-    // streak on the overlay canvas.
+    // Title / results / pause: no speed lines, never leave a frozen streak.
     drawSpeedLines(dt, 0, false);
   }
 
@@ -381,8 +361,7 @@ function loop() {
   };
 }
 
-// One fixed sim step: advance the race, handle its events (sounds, shakes,
-// toasts, flashes). Split out of loop() so low-fps frames can substep.
+// One fixed sim step: advance the race, handle its events. Split out of loop() so low-fps frames can substep.
 function stepRace(simDt) {
   const input = AUTO ? aiInput(race.player, race, simDt) : playerInput();
   race.update(simDt, input);
@@ -397,8 +376,7 @@ function stepRace(simDt) {
       sound.count(true);
       setTimeout(() => hud.setCountdown(null), 650);
     } else if (ev.type === 'driftboost' && ev.car.isPlayer) {
-      // Drift-boost trigger, same juice treatment as a pad pickup: the
-      // moment you earn the boost has to read on every channel at once.
+      // Drift-boost: same juice as a pad pickup — the moment has to read on every channel.
       world.shake(0.4, 0.14);
       world.kickFov(10);
       world.flashCar(ev.car);
@@ -409,9 +387,7 @@ function stepRace(simDt) {
       else if (ev.lap < TOTAL_LAPS) hud.toast(`LAP ${ev.lap + 1}/${TOTAL_LAPS}`, '#ffffff');
       sound.blip(880, 0.18, 'triangle', 0.16);
     } else if (ev.type === 'pad' && ev.car.isPlayer) {
-      // Pad pickup: floating "+25 NITRO" popup, FOV kick, paint flash,
-      // nitro-bar flash, small shake, chime + whoosh — all in the frame
-      // the meter refills, so the pickup feels earned.
+      // Pad pickup: popup, FOV kick, paint flash, nitro-bar flash, shake, chime — all in the frame the meter refills.
       sound.pad();
       hud.popup('+25 NITRO', '#00fff0');
       hud.flashNitro();
@@ -419,10 +395,7 @@ function stepRace(simDt) {
       world.flashCar(ev.car);
       world.shake(0.15, 0.12);
     } else if (ev.type === 'mistake') {
-      // A rival clipped the barrier: name them, flash their paint, burst
-      // sparks at the car, low thud — the player must SEE why the rival
-      // dropped back. (Continuous sparks while the car rides the runoff
-      // come from world.update, which watches mistakeT.)
+      // A rival clipped the barrier: name them, flash paint, burst sparks, low thud — the player must SEE why the rival dropped back. (Continuous sparks while riding the runoff come from world.update.)
       hud.toast(t('mistake', { name: ev.car.name.split(' ')[0] }), '#ff9a5c', 1800);
       world.flashCar(ev.car);
       world.burstSparks(ev.car);
@@ -445,7 +418,7 @@ function stepRace(simDt) {
   prevNitro = p.nitroActive;
 }
 
-// ---- staged results (verification): run the real sim headlessly ----
+// Staged results: run the real sim headlessly.
 function stageResults() {
   race = new RaceState(world.track, difficulty);
   let guard = 0;
@@ -471,6 +444,14 @@ if (SHOT === 'results' || params.get('ff') === '1') {
 } else if (SHOT === 'hairpin' || SHOT === 'draft' || SHOT === 'coast' || SHOT === 'mistake') {
   startRace();
 }
+// Replay early taps queued by the inline script in index.html.
+window.__booted = true;
+let _s = false;
+for (const el of window.__early || []) {
+  if (el.id === 'startBtn') { if (!_s && scene === 'title') { _s = true; el.classList.remove('queued'); el.click(); } }
+  else el.click();
+}
+window.__early = [];
 requestAnimationFrame(loop);
 
 export { world, hud };

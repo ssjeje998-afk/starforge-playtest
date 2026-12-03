@@ -17,7 +17,6 @@ export class Hud {
     this.track = buildTrack();
     this.mm = $('minimap');
     this.mmCtx = this.mm.getContext('2d');
-    // Normalised track outline for the minimap.
     const xs = this.track.xs, ys = this.track.ys;
     this.mmMinX = Math.min(...xs); this.mmMaxX = Math.max(...xs);
     this.mmMinY = Math.min(...ys); this.mmMaxY = Math.max(...ys);
@@ -25,18 +24,49 @@ export class Hud {
     this.popupTimer = null;
     this.countShown = null;
     this.lastPos = null;
-    // Gap-rate tracking (code-study pattern 3): the GAP and BEHIND
-    // numbers carry their rate of change, so you see whether you are
-    // catching the car ahead — or being caught.
     this._prevGap = null;
     this._prevBehind = null;
     this._gapRate = 0;
     this._behindRate = 0;
+    this._audioState = '';
+    this._mkAudioBtns();
   }
 
-  // Rate suffix for a gap number: an arrow + per-second rate, coloured
-  // by whether the change is good for the player. Hidden when the rate
-  // is too small to matter (< 0.1 s/s).
+  _mkAudioBtns() {
+    const mk = (bottom) => {
+      const b = document.createElement('button');
+      b.className = 'btn ghost';
+      b.style.cssText = `position:fixed;right:14px;bottom:${bottom}px;padding:8px 12px;font-size:13px;`;
+      document.body.appendChild(b);
+      return b;
+    };
+    this.musicBtn = mk(56);
+    this.sfxBtn = mk(14);
+    this.musicBtn.addEventListener('click', () => { const s = window.__sound; if (s) { s.setMusicOn(!s.musicOn); this._syncAudio(); } });
+    this.sfxBtn.addEventListener('click', () => { const s = window.__sound; if (s) { s.setSfxOn(!s.sfxOn); this._syncAudio(); } });
+    window.addEventListener('sunsetgp-audio', () => this._syncAudio());
+    this._syncAudio();
+  }
+
+  _syncAudio() {
+    const s = window.__sound;
+    let m = true, f = true;
+    if (s) { m = s.musicOn; f = s.sfxOn; }
+    else {
+      try {
+        if (localStorage.getItem('sunsetgp.muted') === '1') m = f = false;
+        else { m = localStorage.getItem('sunsetgp.music') !== '0'; f = localStorage.getItem('sunsetgp.sfx') !== '0'; }
+      } catch (e) { /* ignore */ }
+    }
+    const key = (m ? '1' : '0') + (f ? '1' : '0');
+    if (key === this._audioState) return;
+    this._audioState = key;
+    this.musicBtn.textContent = '♪ MUSIC ' + (m ? 'ON' : 'OFF');
+    this.sfxBtn.textContent = 'SFX ' + (f ? 'ON' : 'OFF');
+    this.musicBtn.style.opacity = m ? '1' : '0.55';
+    this.sfxBtn.style.opacity = f ? '1' : '0.55';
+  }
+
   _rateSuffix(rate, good) {
     if (rate === null || Math.abs(rate) < 0.1) return '';
     const arrow = rate < 0 ? '▼' : '▲';
@@ -49,7 +79,7 @@ export class Hud {
     $('title').classList.add('hidden');
     $('results').classList.add('hidden');
     $('pause').classList.add('hidden');
-    // Fresh race, fresh gap rates.
+    this._syncAudio();
     this._prevGap = null;
     this._prevBehind = null;
     this._gapRate = 0;
@@ -61,6 +91,7 @@ export class Hud {
     $('title').classList.remove('hidden');
     $('results').classList.add('hidden');
     $('pause').classList.add('hidden');
+    this._syncAudio();
     this.renderTitle();
   }
 
@@ -72,8 +103,6 @@ export class Hud {
       ? t('youWon')
       : t('youWere', { gap: r.gapToFirst.toFixed(1) });
     $('resHook').textContent = hook;
-    // One concrete fix tip from this run's telemetry (hairpin / off-track /
-    // contacts / draft / consistency), never a generic platitude.
     const tip = pickTip(r.tipStats || {
       hairpinLoss: 0, offTrackTime: 0, contacts: 0, draftTime: 99,
       lapTimes: [], bestLap: null, gapToFirst: r.gapToFirst,
@@ -110,9 +139,7 @@ export class Hud {
 
   renderTitle() {
     $('tagline').textContent = t('tagline');
-    // One-sentence mechanic, bold and unmissable (retrospective item 1).
     $('mechanicLine').textContent = t('mechanic');
-    // Content numbers as big colour blocks (retrospective item 3).
     const stats = [
       { n: 1, k: 'statTrack' }, { n: 5, k: 'statCars' }, { n: 3, k: 'statDiff' },
       { n: 8, k: 'statAch' }, { n: 9, k: 'statLang' }, { n: 4, k: 'statSkills' },
@@ -149,12 +176,12 @@ export class Hud {
   }
 
   update(race, dt) {
+    this._syncAudio();
     const p = race.player;
     const { order, pos } = race.positions();
     const myPos = pos.get(p);
     // Once the results panel is up, the in-race transient chips must stay
     // hidden: the per-frame update runs behind the panel, and a stale
-    // "NITRO READY" chip showing through it reads as a layering bug.
     const done = !!race.results;
     $('hudLap').innerHTML = `${Math.min(p.lap + 1, TOTAL_LAPS)}<small>/${TOTAL_LAPS}</small>`;
     $('hudPos').innerHTML = `${myPos}<small>/5</small>`;
@@ -164,13 +191,10 @@ export class Hud {
       if (isFinite(inst)) this._gapRate += (inst - this._gapRate) * Math.min(1, dt * 1.5);
     }
     this._prevGap = gap.seconds;
-    // For the gap ahead, shrinking is good — unless we are leading, in
-    // which case a growing lead is good.
     const gapGood = gap.leading ? this._gapRate > 0 : this._gapRate < 0;
     $('hudGap').innerHTML = gap.leading
       ? `LEAD ${formatGap(gap.seconds)}<small>s</small>${this._rateSuffix(this._gapRate, gapGood)}`
       : `${formatGap(gap.seconds)}<small>s</small>${this._rateSuffix(this._gapRate, gapGood)}`;
-    // Nearest threat: how far behind the car chasing you is.
     const behind = race.gapToBehind(p);
     if (behind.seconds !== null) {
       if (this._prevBehind !== null && dt > 0) {
@@ -182,13 +206,9 @@ export class Hud {
       this._prevBehind = null;
       this._behindRate = 0;
     }
-    // For the car behind, a shrinking gap is bad (they are catching you):
-    // good only when the gap is growing.
     $('hudBehind').innerHTML = behind.seconds === null
       ? '—'
       : `+${behind.seconds.toFixed(1)}<small>s</small>${this._rateSuffix(this._behindRate, this._behindRate > 0)}`;
-    // Top-bar multiplier chips: the next action's value, visible BEFORE the
-    // player does it (retrospective item 2).
     const tier = driftTier(p.driftCharge, p.driftBoostT);
     const chipDrift = $('chipDrift');
     if (!done && tier > 0) {
@@ -198,8 +218,6 @@ export class Hud {
     } else {
       chipDrift.classList.add('hidden');
     }
-    // Nitro: a pad ahead is worth steering for (+25); otherwise READY means
-    // a burst is banked — the value of pressing SPACE, shown up front.
     const chipNitro = $('chipNitro');
     const padDs = race.nextPadDs(p);
     if (!done && padDs !== null && padDs < 600) {
@@ -211,8 +229,6 @@ export class Hud {
     } else {
       chipNitro.classList.add('hidden');
     }
-    // Draft: only the "close in" hint lives in the chip row — the big
-    // SLIPSTREAM indicator already celebrates the active tow.
     const chipDraft = $('chipDraft');
     if (!done && !p.drafting && race.carAheadOf(p, 300, 75)) {
       chipDraft.classList.remove('hidden');
@@ -222,26 +238,22 @@ export class Hud {
     }
     $('hudSpeed').innerHTML = `${Math.max(0, Math.round(Math.abs(p.v) * 0.6))}<small> km/h</small>`;
     $('nitroBar').style.width = `${p.nitro.toFixed(0)}%`;
-    // Position tower.
     $('tower').innerHTML = order.map((c, i) => {
       const gapTo = i === 0 ? '' : ` +${((order[0].progress - c.progress) / Math.max(140, c.v)).toFixed(1)}s`;
       return `<div class="trow${c === p ? ' me' : ''}"><span>${i + 1}</span>` +
         `<span class="dot" style="background:#${c.color.toString(16).padStart(6, '0')}"></span>` +
         `<span>${c.name.split(' ')[0]}</span><span>${gapTo}</span></div>`;
     }).join('');
-    // Drift meter.
     const driftOn = p.driftCharge > 0.02 || p.driftBoostT > 0;
     $('driftWrap').classList.toggle('hidden', done || !driftOn);
     if (driftOn) {
       $('driftBar').style.width = `${(p.driftBoostT > 0 ? 100 : p.driftCharge * 100).toFixed(0)}%`;
       $('driftLabel').textContent = p.driftBoostT > 0 ? t('driftBoost') : 'DRIFT BOOST';
     }
-    // Slipstream + off-track indicators.
     $('draftInd').classList.toggle('hidden', done || !p.drafting);
     $('draftInd').textContent = `≫ ${t('draft')} ≪`;
     $('offTrackInd').classList.toggle('hidden', done || !p.offTrack);
     $('offTrackInd').textContent = t('offTrack');
-    // Overtake / passed toasts from position changes.
     if (this.lastPos !== null && myPos !== this.lastPos && race.phase === 'racing') {
       if (myPos < this.lastPos) this.toast(`${t('overtake')} P${myPos}`, '#ffd23e');
       else this.toast(`${t('passed')} P${myPos}`, '#c9b8ff');
@@ -291,10 +303,6 @@ export class Hud {
     this.toastTimer = setTimeout(() => { el.style.opacity = '0'; }, ms);
   }
 
-  // Floating pickup popup ("+25 NITRO", "DRIFT BOOST!"): a separate
-  // element from the toast so a pickup never clobbers an overtake/lap
-  // message. The animation restarts by removing the class, forcing a
-  // reflow, and re-adding it.
   popup(text, color = '#00fff0') {
     const el = $('pickupPop');
     el.textContent = text;
@@ -306,7 +314,6 @@ export class Hud {
     this.popupTimer = setTimeout(() => el.classList.add('hidden'), 950);
   }
 
-  // Flash the nitro bar on a pad pickup, so the meter itself celebrates.
   flashNitro() {
     const el = $('nitroBarWrap');
     el.classList.add('flash');

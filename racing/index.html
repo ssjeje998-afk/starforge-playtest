@@ -5,6 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SUNSET GP — 3D chase the leader</title>
 <link rel="icon" href="data:,">
+<script type="importmap">{"imports": {"three": "./vendor/three.module.min.js"}}</script>
+<link rel="modulepreload" href="vendor/three.module.min.js">
+<link rel="modulepreload" href="vendor/three.core.min.js">
+<link rel="modulepreload" href="vendor/three-addons/loaders/GLTFLoader.js">
+<link rel="modulepreload" href="vendor/three-addons/utils/BufferGeometryUtils.js">
 <style>
   html, body { margin: 0; padding: 0; background: #140a2e; height: 100%; overflow: hidden;
     font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; color: #fff; }
@@ -48,8 +53,7 @@
   #toast { position: absolute; left: 50%; top: 34%; transform: translate(-50%,-50%);
     font-size: 44px; font-weight: 900; color: #ffd23e; text-shadow: 0 0 18px rgba(255,122,26,.9), 0 2px 0 #7a2d00;
     letter-spacing: 2px; text-align: center; opacity: 0; transition: opacity .15s; white-space: nowrap; }
-  /* Pickup popup: big, gold/cyan, rises and fades in under a second —
-     the floating score text that makes a pickup feel like a reward. */
+  /* Pickup popup: rises and fades, reads as a reward. */
   #pickupPop { position: absolute; left: 50%; top: 30%; transform: translate(-50%,-50%);
     font-size: 46px; font-weight: 900; letter-spacing: 2px; text-align: center; white-space: nowrap;
     color: #00fff0; text-shadow: 0 0 22px rgba(0,255,240,.95), 0 2px 0 rgba(0,40,40,.8);
@@ -69,11 +73,10 @@
     padding: 8px 18px; font-size: 15px; color: #ffe1b8; white-space: nowrap; }
   #goFlash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
 
-  /* ---- Overlays (title / results / pause) ---- */
+  /* Overlays (title / results / pause) */
   .overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
     background: linear-gradient(180deg, rgba(20,6,40,.42) 0%, rgba(20,6,40,.66) 100%); pointer-events: auto; }
-  /* Title panel hugs the LEFT so the orbit flyover — and the five parked
-     sports cars — show in the open right half. */
+  /* Title hugs the LEFT; the orbit flyover shows on the right. */
   #title { justify-content: flex-start;
     background: linear-gradient(90deg, rgba(20,6,40,.85) 0%, rgba(20,6,40,.65) 38%, rgba(20,6,40,.14) 62%, rgba(20,6,40,0) 78%); }
   #title .panel { margin-left: 28px; max-width: 620px; max-height: 94vh; }
@@ -94,8 +97,7 @@
   .stat span { font-size: 11px; letter-spacing: 2px; color: #ffe1b8; }
   #boostRow { position: absolute; top: 138px; left: 50%; transform: translateX(-50%);
     display: flex; gap: 8px; }
-  /* Row sits below the draft indicator (78px) and the off-track indicator
-     (108px): all three are centred, so sharing a band garbles the text. */
+  /* Below the draft/off-track indicators: sharing a band garbles text. */
   .chip { background: rgba(12,4,32,.72); border: 1px solid rgba(125,249,255,.55); border-radius: 8px;
     padding: 5px 12px; font-size: 14px; font-weight: 800; letter-spacing: 1px; color: #7df9ff;
     text-shadow: 0 0 8px rgba(0,200,255,.6); white-space: nowrap; }
@@ -106,6 +108,7 @@
     background: linear-gradient(180deg,#ffd23e,#ff7a1a); box-shadow: 0 4px 0 #a83c00, 0 8px 24px rgba(255,122,26,.5); }
   .btn:hover { filter: brightness(1.08); }
   .btn:active { transform: translateY(2px); box-shadow: 0 2px 0 #a83c00; }
+  #startBtn.queued { filter: brightness(.8); }
   .btn.ghost { background: rgba(255,255,255,.12); color: #ffe1b8; box-shadow: none; border: 1px solid rgba(255,210,62,.5);
     font-size: 15px; padding: 10px 22px; }
   .diffrow { display: flex; gap: 10px; justify-content: center; margin: 14px 0 6px; }
@@ -162,12 +165,12 @@
   </div>
 
   <div id="title" class="overlay">
-    <button class="langbtn" id="langBtn">&#127760; EN</button>
+    <button class="langbtn" id="langBtn">🌐 en</button>
     <div class="panel">
       <h1>SUNSET GP <span class="n3d">3D</span></h1>
       <div class="tagline" id="tagline">Chase the leader — every 0.1s of gap is a car length.</div>
       <div class="mechanic" id="mechanicLine">Draft behind rivals, boost on the straights.</div>
-      <div class="statblocks" id="statBlocks"></div>
+      <div class="statblocks" id="statBlocks"><div class="stat"><b>1</b><span>TRACK</span></div><div class="stat"><b>5</b><span>CARS</span></div><div class="stat"><b>3</b><span>DIFFICULTIES</span></div><div class="stat"><b>8</b><span>ACHIEVEMENTS</span></div><div class="stat"><b>9</b><span>LANGUAGES</span></div><div class="stat"><b>4</b><span>SKILLS</span></div></div>
       <button class="btn" id="startBtn">START RACE</button>
       <div class="diffrow" id="diffRow">
         <button class="diffbtn" data-diff="rookie">Rookie</button>
@@ -178,9 +181,10 @@
         <div><h3 id="rosterTitle">RIVAL ROSTER</h3><div id="roster"></div></div>
         <div><h3 id="achTitle">ACHIEVEMENTS</h3><div id="achList"></div><div id="bestList" style="margin-top:10px"></div></div>
       </div>
-      <div class="howto" id="howto">Arrows / WASD drive &middot; SPACE nitro &middot; C camera &middot; P pause &middot; M mute &middot; R restart</div>
+      <div class="howto" id="howto">Arrows / WASD drive · SPACE nitro · P pause · M music · N sfx · R restart · C camera</div>
     </div>
   </div>
+<script>window.__early=[];document.getElementById('title').addEventListener('click',function(e){if(window.__booted)return;var b=e.target.closest('#startBtn,.diffbtn,#langBtn');if(b){window.__early.push(b);if(b.id==='startBtn')b.classList.add('queued');}});document.addEventListener('keydown',function(e){if(window.__booted||e.code!=='Enter')return;var b=document.getElementById('startBtn');window.__early.push(b);b.classList.add('queued');});</script>
 
   <div id="results" class="overlay hidden">
     <div class="panel">
@@ -204,7 +208,6 @@
     </div>
   </div>
 </div>
-<script type="importmap">{"imports": {"three": "./vendor/three.module.min.js"}}</script>
 <script type="module" src="src/main.js"></script>
 </body>
 </html>

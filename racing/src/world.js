@@ -3,7 +3,7 @@
 // the race rules live in race.js / car.js / track.js (same game, ported).
 import * as THREE from 'three';
 import { GLTFLoader } from '../vendor/three-addons/loaders/GLTFLoader.js';
-import { buildTrack, trackPointAt, HALF_WIDTH } from './track.js';
+import { buildTrack, trackPointAt, HALF_WIDTH, PAD_HALF_LEN, PAD_HALF_WID, wrapDelta } from './track.js';
 
 export const SCALE = 0.08; // 1 px of the 2D track = 0.08 world units
 const ROAD_HALF = HALF_WIDTH * SCALE; // 7.6
@@ -151,22 +151,27 @@ export class World {
     this._buildGround();
     this._buildRoad();
     this._buildProps();
+    this._buildLighthouse();
     this._buildParticles();
 
     this.carMeshes = new Map();
     this.padMeshes = [];
     this.padGlow = [];
-    // The Blender-built kart (game/assets/kart.glb, our own model, made by
-    // tools/make_kart.py). Loads in the background while the title screen
-    // shows; cars built before it arrives use the box car and are swapped
-    // in place once it lands, so a fast START never sees a missing model.
-    this.kartTemplate = null;
-    this._kartPending = false;
+    this.padBeams = [];
+    // The Blender-built sports car (game/assets/sportscar.glb, our own
+    // model, made by tools/make_sportscar.py — it replaced the open-wheel
+    // kart in the 2026-12-03 difficulty round; the kart GLB lives on in
+    // git history, not in the game tree). Loads in the background while
+    // the title screen shows; cars built before it arrives use the box car
+    // and are swapped in place once it lands, so a fast START never sees
+    // a missing model.
+    this.carTemplate = null;
+    this._carPending = false;
     this._raceCars = null;
-    new GLTFLoader().loadAsync('assets/kart.glb').then((gltf) => {
-      this.kartTemplate = gltf.scene;
-      this.kartTemplate.traverse((o) => { if (o.isMesh) o.castShadow = true; });
-      if (this._kartPending) this._swapToKart();
+    new GLTFLoader().loadAsync('assets/sportscar.glb').then((gltf) => {
+      this.carTemplate = gltf.scene;
+      this.carTemplate.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+      if (this._carPending) this._swapToCar();
     }).catch(() => { /* keep the box cars */ });
     window.addEventListener('resize', () => this.resize());
   }
@@ -208,7 +213,10 @@ export class World {
   }
 
   _buildGround() {
-    // Dry coastal ground.
+    // Dry coastal ground. It ends at the beach (z=186): the sea used to
+    // start 130 units south of the track and read as a thin band from the
+    // chase cam — now the beach is 30 units off the southern road and the
+    // sea fills the horizon whenever the car heads south.
     const gTex = canvasTexture(256, (g, s) => {
       g.fillStyle = '#b08a5e';
       g.fillRect(0, 0, s, s);
@@ -220,24 +228,25 @@ export class World {
     });
     gTex.repeat.set(24, 18);
     const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(560, 380),
+      new THREE.PlaneGeometry(560, 280),
       new THREE.MeshStandardMaterial({ map: gTex, roughness: 1 }));
     ground.rotation.x = -Math.PI / 2;
-    ground.position.set(144, -0.15, 96);
+    ground.position.set(144, -0.15, 46);
     ground.receiveShadow = true;
     this.scene.add(ground);
-    // Sea to the south + beach strip.
+    // Sea to the south + beach strip. The sea sits ABOVE the ground plane
+    // (y -0.05 vs -0.15) so it is never hidden by it where they overlap.
     const sea = new THREE.Mesh(
       new THREE.PlaneGeometry(560, 260),
       new THREE.MeshStandardMaterial({ color: 0x1e4d6e, roughness: 0.18, metalness: 0.35 }));
     sea.rotation.x = -Math.PI / 2;
-    sea.position.set(144, -0.4, 410);
+    sea.position.set(144, -0.05, 334);
     this.scene.add(sea);
     const beach = new THREE.Mesh(
       new THREE.PlaneGeometry(560, 18),
       new THREE.MeshStandardMaterial({ color: 0xd9b380, roughness: 1 }));
     beach.rotation.x = -Math.PI / 2;
-    beach.position.set(144, -0.25, 288);
+    beach.position.set(144, -0.1, 195);
     beach.receiveShadow = true;
     this.scene.add(beach);
     // Distant islands on the horizon, for depth when the road runs south.
@@ -427,7 +436,7 @@ export class World {
       const side = rnd() > 0.5 ? 1 : -1;
       const off = side * (ROAD_HALF + 6 + rnd() * 14);
       const x = p.x + p.lx * off, z = p.z + p.lz * off;
-      if (z > 235 || x < 4 || x > 284 || z < 4 || z > 188) continue; // keep off the sea/beach/edges
+      if (z > 165 || x < 4 || x > 284 || z < 4 || z > 188) continue; // keep off the sea/beach/edges
       if (Math.abs(x - 112) < 26 && Math.abs(z - 128) < 12) continue; // grandstand clearing
       palmSpots.push({ x, z, h: 5.5 + rnd() * 3, lean: (rnd() - 0.5) * 0.2 });
     }
@@ -522,6 +531,59 @@ export class World {
     this.scene.add(gantry);
   }
 
+  // The landmark: a red-and-white lighthouse on the beach at the south
+  // end of the west straight (x=30, z=195) — exactly where the cover shot
+  // looks when the car heads south toward the sea. One glance has to read
+  // "sunset coast": the lighthouse + the sea + the low sun do that, where
+  // the sea alone was only a thin band. Its beam sweeps slowly, so the
+  // landmark is alive in motion as well as in stills.
+  _buildLighthouse() {
+    const g = new THREE.Group();
+    const white = new THREE.MeshStandardMaterial({ color: 0xf5f5f0, roughness: 0.7 });
+    const red = new THREE.MeshStandardMaterial({ color: 0xd92b2b, roughness: 0.7 });
+    const dark = new THREE.MeshStandardMaterial({ color: 0x222233, roughness: 0.6, metalness: 0.4 });
+    const glass = new THREE.MeshStandardMaterial({ color: 0x1a2028, roughness: 0.15, metalness: 0.6 });
+    const rock = new THREE.MeshStandardMaterial({ color: 0x5a5560, roughness: 1 });
+    const add = (geo, mat, x, y, z) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y, z);
+      m.castShadow = true;
+      g.add(m);
+      return m;
+    };
+    add(new THREE.ConeGeometry(6, 3, 9), rock, 0, 1.5, 0);
+    add(new THREE.CylinderGeometry(2.6, 3.0, 7, 12), white, 0, 6.5, 0);
+    add(new THREE.CylinderGeometry(2.3, 2.6, 6, 12), red, 0, 13, 0);
+    add(new THREE.CylinderGeometry(2.0, 2.3, 5, 12), white, 0, 18.5, 0);
+    add(new THREE.CylinderGeometry(3.0, 3.0, 0.8, 12), dark, 0, 21.4, 0);
+    add(new THREE.CylinderGeometry(1.8, 1.8, 2.6, 12), glass, 0, 23, 0);
+    const lamp = new THREE.Mesh(
+      new THREE.SphereGeometry(1.1, 12, 10),
+      new THREE.MeshStandardMaterial({ color: 0xffdf6a, emissive: 0xffdf6a, emissiveIntensity: 2 }));
+    lamp.position.set(0, 23, 0);
+    g.add(lamp);
+    add(new THREE.ConeGeometry(2.2, 1.8, 12), dark, 0, 25.2, 0);
+    g.position.set(30, 0, 195);
+    this.scene.add(g);
+    // Rotating beam: two opposite cones, apex at the lamp, widening out.
+    const beamMat = new THREE.MeshBasicMaterial({
+      color: 0xffe9a8, transparent: true, opacity: 0.13,
+      blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
+      side: THREE.DoubleSide });
+    const beam = new THREE.Group();
+    const coneGeo = new THREE.ConeGeometry(4.5, 46, 10);
+    const beamA = new THREE.Mesh(coneGeo, beamMat);
+    beamA.rotation.z = Math.PI / 2; // apex toward -X, base toward +X
+    beamA.position.x = 23;
+    const beamB = new THREE.Mesh(coneGeo, beamMat);
+    beamB.rotation.z = -Math.PI / 2;
+    beamB.position.x = -23;
+    beam.add(beamA, beamB);
+    beam.position.set(30, 23, 195);
+    this.scene.add(beam);
+    this.lighthouseBeam = beam;
+  }
+
   _buildParticles() {
     // Drift smoke: pooled sprites with a soft radial texture.
     this.smokeTex = radialTexture('rgba(220,220,220,0.85)', 'rgba(220,220,220,0)');
@@ -554,8 +616,10 @@ export class World {
     this.carMeshes.clear();
     for (const m of this.padMeshes) this.scene.remove(m);
     for (const g of this.padGlow) this.scene.remove(g);
+    for (const b of this.padBeams) this.scene.remove(b);
     this.padMeshes = [];
     this.padGlow = [];
+    this.padBeams = [];
   }
 
   // Snap the chase camera behind a car immediately (race start: no sweep).
@@ -568,12 +632,12 @@ export class World {
     this.camera.lookAt(this._lookAt);
   }
 
-  // Build one car's mesh: the Blender kart when it has loaded, else the
-  // box car fallback. The kart is cloned per car and its "Paint" material
-  // is replaced with a per-car instance in the car's colour.
+  // Build one car's mesh: the Blender sports car when it has loaded, else
+  // the box car fallback. The GLB is cloned per car and its "Paint"
+  // material is replaced with a per-car instance in the car's colour.
   _buildCarMesh(car) {
-    if (!this.kartTemplate) return buildCarMesh(car.color, car.dark);
-    const clone = this.kartTemplate.clone(true);
+    if (!this.carTemplate) return buildCarMesh(car.color, car.dark);
+    const clone = this.carTemplate.clone(true);
     const paintMat = new THREE.MeshStandardMaterial({
       color: car.color, roughness: 0.35, metalness: 0.25 });
     clone.traverse((o) => {
@@ -598,11 +662,11 @@ export class World {
     return clone;
   }
 
-  // Swap box cars for the kart once the GLB has loaded (only used when a
-  // race started before the load finished, e.g. ?shot= auto-start).
-  _swapToKart() {
-    if (!this.kartTemplate || !this._kartPending || !this._raceCars) return;
-    this._kartPending = false;
+  // Swap box cars for the sports car once the GLB has loaded (only used
+  // when a race started before the load finished, e.g. ?shot= auto-start).
+  _swapToCar() {
+    if (!this.carTemplate || !this._carPending || !this._raceCars) return;
+    this._carPending = false;
     for (const car of this._raceCars) {
       const old = this.carMeshes.get(car);
       if (old) this.scene.remove(old);
@@ -615,7 +679,7 @@ export class World {
 
   addCars(cars) {
     this._raceCars = cars;
-    this._kartPending = !this.kartTemplate;
+    this._carPending = !this.carTemplate;
     for (const car of cars) {
       const mesh = this._buildCarMesh(car);
       this.scene.add(mesh);
@@ -644,25 +708,67 @@ export class World {
   }
 
   addPads(pads) {
+    // The pad IS the pickup zone: the glowing strip is sized to exactly
+    // PAD_HALF_LEN x PAD_HALF_WID from track.js — the same numbers the
+    // race logic collects on. What you see glowing is what you can
+    // collect; there is no invisible bigger (or smaller) zone. The strip
+    // spans most of the road width, like a Mario Kart boost pad, with
+    // chevrons pointing forward, a glow halo and a vertical light beam so
+    // it reads as a pickup from a distance, not just when you are on it.
+    const chevTex = canvasTexture(256, (g, s) => {
+      g.fillStyle = '#003a3a';
+      g.fillRect(0, 0, s, s);
+      g.fillStyle = '#00fff0';
+      for (let i = 0; i < 3; i++) {
+        const x0 = 30 + i * 78;
+        g.beginPath();
+        g.moveTo(x0, 28); g.lineTo(x0 + 52, 128); g.lineTo(x0, 228);
+        g.lineTo(x0 + 34, 228); g.lineTo(x0 + 86, 128); g.lineTo(x0 + 34, 28);
+        g.closePath();
+        g.fill();
+      }
+    });
     const glowTex = radialTexture('rgba(0,255,240,0.9)', 'rgba(0,255,240,0)');
+    const padLen = PAD_HALF_LEN * 2 * SCALE; // 5.44 world units
+    const padWid = PAD_HALF_WID * 2 * SCALE; // 9.6 world units
     for (const pad of pads) {
       const p = trackPointAt(this.track, pad.s);
       const x = (p.x - Math.sin(p.angle) * pad.d) * SCALE;
       const z = (p.y + Math.cos(p.angle) * pad.d) * SCALE;
       const mesh = new THREE.Mesh(
-        new THREE.BoxGeometry(4.6, 0.18, 2.6),
-        new THREE.MeshStandardMaterial({ color: 0x00e5d4, emissive: 0x00fff0, emissiveIntensity: 1.4, roughness: 0.3 }));
+        new THREE.BoxGeometry(padLen, 0.18, padWid),
+        new THREE.MeshStandardMaterial({
+          map: chevTex, color: 0x00e5d4,
+          emissive: 0x00fff0, emissiveMap: chevTex, emissiveIntensity: 1.2,
+          roughness: 0.3 }));
       mesh.position.set(x, 0.12, z);
       mesh.rotation.y = -p.angle;
       this.scene.add(mesh);
       const glow = new THREE.Sprite(new THREE.SpriteMaterial({
-        map: glowTex, transparent: true, opacity: 0.55, depthWrite: false }));
+        map: glowTex, transparent: true, opacity: 0.5, depthWrite: false }));
       glow.position.set(x, 0.8, z);
-      glow.scale.set(9, 4.5, 1);
+      glow.scale.set(13, 7, 1);
       this.scene.add(glow);
+      // Light beam: a tall additive beacon above the pad, so the pickup
+      // reads from far down the straight.
+      const beam = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: glowTex, transparent: true, opacity: 0.18, depthWrite: false,
+        blending: THREE.AdditiveBlending }));
+      beam.position.set(x, 4.5, z);
+      beam.scale.set(3.5, 9, 1);
+      this.scene.add(beam);
       this.padMeshes.push(mesh);
       this.padGlow.push(glow);
+      this.padBeams.push(beam);
     }
+  }
+
+  // Flash a car (paint emissive kick, decays in syncCar): the pickup /
+  // boost moment lands on the car itself, not just in the HUD.
+  flashCar(car) {
+    const mesh = this.carMeshes.get(car);
+    if (!mesh || !mesh.userData.paint) return;
+    mesh.userData.flashT = 0.45;
   }
 
   // ---- effects ----
@@ -721,10 +827,34 @@ export class World {
       cl.position.x += cl.userData.speed * dt;
       if (cl.position.x > 480) cl.position.x = -140;
     }
-    // Nitro pads pulse.
-    const pulse = 1.1 + Math.sin(this.time * 4) * 0.5;
-    for (const m of this.padMeshes) m.material.emissiveIntensity = pulse;
-    for (const g of this.padGlow) g.material.opacity = 0.35 + Math.sin(this.time * 4) * 0.18;
+    // Lighthouse beam sweeps.
+    if (this.lighthouseBeam) this.lighthouseBeam.rotation.y += dt * 0.45;
+    // Pickup / boost flash: the paint flares in its OWN colour and decays
+    // over 0.45 s of WALL time (rawDt). Two lessons from the screenshots:
+    // a cyan flash on orange paint adds to white (the car blew out to
+    // white in every shot), and decaying on the clamped render dt
+    // stretched the flash to ~6 s of wall time in headless SwiftShader.
+    for (const mesh of this.carMeshes.values()) {
+      const u = mesh.userData;
+      if (!u.paint) continue;
+      if (u.flashT > 0) {
+        u.flashT = Math.max(0, u.flashT - rawDt);
+        u.paint.emissive.setHex(u.paint.color.getHex());
+        u.paint.emissiveIntensity = (u.flashT / 0.45) * 1.1;
+      } else if (u.paint.emissiveIntensity !== 0) {
+        u.paint.emissive.setHex(0x000000);
+        u.paint.emissiveIntensity = 0;
+      }
+    }
+
+    // Nitro pads pulse, each on its own phase so the circuit reads as a
+    // string of beacons rather than one blinking slab.
+    for (let i = 0; i < this.padMeshes.length; i++) {
+      const ph = this.time * 4 + i * 1.3;
+      this.padMeshes[i].material.emissiveIntensity = 1.2 + Math.sin(ph) * 0.55;
+      this.padGlow[i].material.opacity = 0.38 + Math.sin(ph) * 0.16;
+      this.padBeams[i].material.opacity = 0.14 + Math.sin(ph) * 0.07;
+    }
 
     if (race) {
       for (const car of race.cars) {
@@ -776,19 +906,77 @@ export class World {
     this.renderer.render(this.scene, this.camera);
   }
 
+  // Camera lean (code-study pattern 9: the camera is part of the UI): when
+  // a rival is close ahead, bias the look target a little toward them, so
+  // the camera shows what you are chasing instead of only empty road.
+  // The bias is small (at most `maxLean` world units) and fades with
+  // distance, so the framing never swings wildly in a train.
+  _leanLook(look, race, player, maxLean) {
+    if (!race || !player) return;
+    const threat = race.carAheadOf(player, 260, 200);
+    if (!threat) return;
+    const ds = wrapDelta(threat.s, player.s, race.track.total);
+    const k = Math.max(0, 1 - ds / 260);
+    const lateral = THREE.MathUtils.clamp((threat.d - player.d) * SCALE, -2, 2);
+    const left = new THREE.Vector3(-Math.sin(player.angle), 0, Math.cos(player.angle));
+    // lateral is ±2 at most, so lateral/2 * k * maxLean caps at maxLean.
+    look.addScaledVector(left, (lateral / 2) * k * maxLean);
+  }
+
+  // Orbit pose for a given orbitT (shared by the flyover and the snap):
+  // the camera glides along the circuit, looking 260 px ahead down the
+  // road. The first ~600 px glide low and close past the parked grid cars.
+  _orbitPose(orbitT) {
+    const s = ((orbitT - 400) % this.track.total + this.track.total) % this.track.total;
+    const p = trackPointAt(this.track, s);
+    const ahead = trackPointAt(this.track, s + 260);
+    const showK = Math.min(1, orbitT / 600);
+    const side = 60 + (260 - 60) * showK;
+    const height = 6 + (17 - 6) * showK;
+    // The title panel hugs the LEFT, so the road must sit in the open
+    // RIGHT half: shift the look point 120 px to the LEFT of the road
+    // (left of the heading is (sin a, -cos a) in track coords). Without
+    // this the road is centred and the parked grid cars hide behind the
+    // panel — the camera was correctly ON the grid and the cars were
+    // still invisible, because they were in the middle of the frame.
+    const lookOff = 120;
+    const lx = Math.sin(p.angle) * lookOff;
+    const ly = -Math.cos(p.angle) * lookOff;
+    return {
+      desired: new THREE.Vector3(
+        (p.x - Math.sin(p.angle) * side) * SCALE, height,
+        (p.y + Math.cos(p.angle) * side) * SCALE),
+      look: new THREE.Vector3((ahead.x + lx) * SCALE, 1.5, (ahead.y + ly) * SCALE),
+    };
+  }
+
+  // Snap the title camera to the orbit start (400 px before the start
+  // line, low and close past the grid) and restart the flyover there.
+  // The camera used to lerp in from its spawn point (90,20,130) at 1.2/s,
+  // so the title's first seconds showed a slow glide from the wrong side
+  // of the map — and at low frame rates the lerp never caught the orbit
+  // before it had passed the grid, so the parked cars were never in
+  // frame at all. Snapping makes the first frame already show the cars,
+  // on any machine at any frame rate; the flyover still runs from there.
+  snapOrbit() {
+    this.orbitT = 0;
+    const { desired, look } = this._orbitPose(0);
+    this._camPos.copy(desired);
+    this._lookAt.copy(look);
+    this.camera.position.copy(desired);
+    this.camera.lookAt(look);
+  }
+
   _updateCamera(dt, race, player) {
     const cam = this.camera;
     let desired, look;
     if (this.camMode === 'orbit' || !player) {
       // Title flyover: glide along the circuit, looking ahead down the road.
+      // The orbit starts 400 px BEFORE the start line, so the five parked
+      // grid cars stay ahead in frame for the first ~15 s — the title
+      // screen previews the cars instead of an empty track.
       this.orbitT += dt * 26;
-      const s = this.orbitT % this.track.total;
-      const p = trackPointAt(this.track, s);
-      const ahead = trackPointAt(this.track, s + 260);
-      desired = new THREE.Vector3(
-        (p.x - Math.sin(p.angle) * 260) * SCALE, 17,
-        (p.y + Math.cos(p.angle) * 260) * SCALE);
-      look = new THREE.Vector3(ahead.x * SCALE, 1.5, ahead.y * SCALE);
+      ({ desired, look } = this._orbitPose(this.orbitT));
       const k = 1 - Math.exp(-1.2 * dt);
       this._camPos.lerp(desired, k);
       this._lookAt.lerp(look, k);
@@ -797,6 +985,7 @@ export class World {
       const pos = new THREE.Vector3(player.x * SCALE, 0, player.y * SCALE);
       desired = pos.clone().addScaledVector(fwd, 0.9).add(new THREE.Vector3(0, 1.55, 0));
       look = pos.clone().addScaledVector(fwd, 60).add(new THREE.Vector3(0, 0.6, 0));
+      this._leanLook(look, race, player, 0.9);
       const k = 1 - Math.exp(-18 * dt);
       this._camPos.lerp(desired, k);
       this._lookAt.lerp(look, k);
@@ -806,6 +995,7 @@ export class World {
       const pos = new THREE.Vector3(player.x * SCALE, 0, player.y * SCALE);
       desired = pos.clone().addScaledVector(fwd, -11).add(new THREE.Vector3(0, 4.4, 0));
       look = pos.clone().addScaledVector(fwd, 17).add(new THREE.Vector3(0, 1.0, 0));
+      this._leanLook(look, race, player, 1.6);
       const k = 1 - Math.exp(-6 * dt);
       this._camPos.lerp(desired, k);
       this._lookAt.lerp(look, k);

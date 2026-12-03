@@ -33,6 +33,13 @@ export const CONTROL_POINTS = [
 
 export const NITRO_PAD_FRACTIONS = [0.1, 0.3, 0.52, 0.7, 0.88];
 export const NITRO_PAD_LATERAL = [-45, 45, -50, 40, 0];
+// Nitro-pad pickup zone (px, ~1 px = 1 m): a car collects the pad when it
+// is within PAD_HALF_LEN along the track and PAD_HALF_WID across it.
+// ONE definition, used by the race logic (race.js) AND by the 3D pad mesh
+// (world.js sizes the glowing strip to exactly this zone) — the visible
+// system IS the rule: what you see glowing is what you can collect.
+export const PAD_HALF_LEN = 34;
+export const PAD_HALF_WID = 60;
 
 function catmullRom(p0, p1, p2, p3, t) {
   const t2 = t * t;

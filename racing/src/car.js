@@ -42,6 +42,7 @@ export function createCar(def) {
     lineOffset: def.lineOffset || 0,
     avoidSide: 0,
     avoidTimer: 0,
+    passTarget: null,
     telegraph: 0,
     padsHit: 0,
     draftTime: 0,
@@ -164,16 +165,26 @@ export function stepCar(car, input, track, dt, opts) {
 
 // Bump only: push two overlapping cars apart laterally and trade a little
 // speed. Nobody ever gets stuck or spun out.
+//
+// The separation is GENTLE on purpose (4 px per substep per car, and the
+// faster car keeps 85% of the speed difference). The old values (14 px,
+// 60%) were violent: a touch shoved the cars 28 px apart in one substep,
+// so the "distinct bump" counter in race.js saw touch-separate-retouch
+// cycles at ~10 Hz and a 3-lap race reported 60-400 bumps — and the
+// outside car got flung into the runoff (d=110) by the shove itself.
+// With a gentle push the cars separate in ~0.15 s, a sustained rub counts
+// as the one bump it is, and rubbing still costs speed (the gap closes by
+// ~15% a substep while they overlap) without being a crash.
 export function resolveContact(a, b) {
   const ds = Math.abs(a.s - b.s);
   const dd = Math.abs(a.d - b.d);
   if (ds > 52 || dd > 36) return false;
   const dir = a.d >= b.d ? 1 : -1;
-  a.d += dir * 14;
-  b.d -= dir * 14;
+  a.d += dir * 4;
+  b.d -= dir * 4;
   const avg = (a.v + b.v) / 2;
-  a.v = avg + (a.v - avg) * 0.6;
-  b.v = avg + (b.v - avg) * 0.6;
+  a.v = avg + (a.v - avg) * 0.85;
+  b.v = avg + (b.v - avg) * 0.85;
   // No counter here: race.js counts distinct bumps (first touch only), so
   // a sustained rub is 1 bump, not 30 (one per substep).
   return true;

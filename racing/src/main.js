@@ -181,7 +181,14 @@ function toTitle() {
   scene = 'title';
   race = null;
   world.setCamMode('orbit');
+  world.snapOrbit();
   world.clearCars();
+  // Park the five sports cars on the grid behind the title panel: the
+  // orbit flyover passes the start line, so the title screen previews
+  // the cars instead of an empty track. (A staging RaceState only — its
+  // cars are placed on the grid by the constructor; it never runs.)
+  const grid = new RaceState(world.track, difficulty);
+  world.addCars(grid.cars);
   hud.showTitle();
 }
 
@@ -361,16 +368,28 @@ function stepRace(simDt) {
       sound.count(true);
       setTimeout(() => hud.setCountdown(null), 650);
     } else if (ev.type === 'driftboost' && ev.car.isPlayer) {
+      // Drift-boost trigger, same juice treatment as a pad pickup: the
+      // moment you earn the boost has to read on every channel at once.
       world.shake(0.4, 0.14);
-      world.kickFov(8);
-      hud.toast(t('driftBoost'), '#ffd23e');
+      world.kickFov(10);
+      world.flashCar(ev.car);
+      hud.popup(t('driftBoost'), '#ffd23e');
       sound.boost();
     } else if (ev.type === 'lap' && ev.car.isPlayer) {
       if (ev.lap === TOTAL_LAPS - 1) hud.toast(t('finalLap'), '#ffd23e');
       else if (ev.lap < TOTAL_LAPS) hud.toast(`LAP ${ev.lap + 1}/${TOTAL_LAPS}`, '#ffffff');
       sound.blip(880, 0.18, 'triangle', 0.16);
     } else if (ev.type === 'pad' && ev.car.isPlayer) {
+      // Pad pickup — the juice round: floating "+25 NITRO" popup, FOV
+      // kick, car paint flash, nitro-bar flash, small shake, and a
+      // three-note chime + whoosh. Every channel fires within the same
+      // frame the meter refills, so the pickup feels earned.
       sound.pad();
+      hud.popup('+25 NITRO', '#00fff0');
+      hud.flashNitro();
+      world.kickFov(5);
+      world.flashCar(ev.car);
+      world.shake(0.15, 0.12);
     } else if (ev.type === 'contact' && (ev.a.isPlayer || ev.b.isPlayer)) {
       world.shake(0.3, 0.12);
       sound.thud();
@@ -407,7 +426,7 @@ function stageResults() {
 }
 
 // ---- boot ----
-hud.showTitle();
+toTitle(); // parks the five sports cars on the grid behind the title panel
 hud.setLabels();
 if (SHOT === 'results' || params.get('ff') === '1') {
   stageResults();

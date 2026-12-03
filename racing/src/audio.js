@@ -122,9 +122,14 @@ export class SoundEngine {
     this.blip(final ? 880 : 440, final ? 0.35 : 0.14, 'square', 0.12);
   }
 
+  // Pad pickup: three rising notes + a short whoosh — it has to sound like
+  // a reward, not a UI blip (the old two-note blip was the "eating feels
+  // weak" complaint in sound form).
   pad() {
-    this.blip(660, 0.1, 'sine', 0.14);
-    setTimeout(() => this.blip(990, 0.12, 'sine', 0.14), 70);
+    this.blip(660, 0.1, 'sine', 0.16);
+    setTimeout(() => this.blip(990, 0.12, 'sine', 0.16), 60);
+    setTimeout(() => this.blip(1320, 0.16, 'sine', 0.16), 120);
+    this.nitro();
   }
 
   thud() {

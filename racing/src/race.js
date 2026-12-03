@@ -3,7 +3,7 @@
 // tests run whole races through this in Node.
 import { stepCar, resolveContact, createCar } from './car.js';
 import { aiInput, isDrafting, DIFFICULTY } from './ai.js';
-import { nitroPads, wrapDelta, trackCurvatureAt } from './track.js';
+import { nitroPads, wrapDelta, trackCurvatureAt, PAD_HALF_LEN, PAD_HALF_WID } from './track.js';
 
 export const TOTAL_LAPS = 3;
 
@@ -23,9 +23,12 @@ export function pickTip(s) {
 }
 
 export const RIVALS = [
-  { name: 'Mara Voss', color: 0x18b8a6, dark: 0x0e6b60, style: 'Smooth', skill: 0.97, lineOffset: -18, seed: 2 },
+  // Skill spread is tight on purpose (0.97-1.00): a 0.94 back marker fell
+  // 11+ s behind in a 3-lap race — alone, with no draft to catch — and a
+  // good player could lap them. Three seconds cover the field now.
+  { name: 'Mara Voss', color: 0x18b8a6, dark: 0x0e6b60, style: 'Smooth', skill: 0.98, lineOffset: -18, seed: 2 },
   { name: 'Kenji Arai', color: 0x8b5cf6, dark: 0x5b21b6, style: 'Aggressive', skill: 1.0, lineOffset: 12, seed: 3 },
-  { name: 'Lena Cruz', color: 0x84cc16, dark: 0x4d7c0f, style: 'Steady', skill: 0.94, lineOffset: 30, seed: 4 },
+  { name: 'Lena Cruz', color: 0x84cc16, dark: 0x4d7c0f, style: 'Steady', skill: 0.97, lineOffset: 30, seed: 4 },
   { name: 'Dario Fontaine', color: 0xec4899, dark: 0x9d174d, style: 'Late braker', skill: 0.99, lineOffset: -32, seed: 5 },
 ];
 
@@ -55,12 +58,19 @@ export class RaceState {
     }
     this.hairpinS = hairS;
 
+    // Staggered single-file grid: one car per row, 120 px apart,
+    // alternating sides. The old two-per-row grid (rows 70 px apart) put
+    // all five cars inside each other's contact range at the green light,
+    // so the first 10 s of every race were a 50-bump pile-up while they
+    // converged on the racing line. A staggered grid is also how a real
+    // race starts — the field sorts itself out down the start straight
+    // instead of in the first corner.
     const grid = [
       { d: -45, s: 0 },
-      { d: 45, s: 0 },
-      { d: -45, s: -70 },
-      { d: 45, s: -70 },
-      { d: 0, s: -140 },
+      { d: 45, s: -120 },
+      { d: -45, s: -240 },
+      { d: 45, s: -360 },
+      { d: 0, s: -480 },
     ];
     const playerDef = {
       name: 'You', color: 0xff7a1a, dark: 0x9a3d00, style: 'Sunset Orange', skill: 1, isPlayer: true, seed: 1,
@@ -179,7 +189,7 @@ export class RaceState {
       const draft = isDrafting(car, this);
       if (draft) car.draftTime += dt;
       const prevS = car.s;
-      stepCar(car, input, this.track, dt, { baseMax: car.isPlayer ? diff.playerMax : 380, draft });
+      stepCar(car, input, this.track, dt, { baseMax: car.isPlayer ? diff.playerMax : diff.aiMax, draft });
       // Fix-tip telemetry (bookkeeping only): hairpin-zone crossings and
       // time spent off the road. Never touches the physics above.
       const inZone = Math.abs(wrapDelta(car.s, this.hairpinS, this.track.total)) < 250;
@@ -237,12 +247,14 @@ export class RaceState {
         }
       }
     }
-    // Nitro pads: crossing one refills the meter.
+    // Nitro pads: crossing one refills the meter. The zone is the single
+    // PAD_HALF_LEN / PAD_HALF_WID definition in track.js — the same size
+    // the 3D pad glows at, so the visible pad IS the pickup zone.
     for (const pad of this.pads) {
       for (const car of this.cars) {
         if (car.padCooldown && car.padCooldown > this.time) continue;
         const ds = Math.abs(wrapDelta(car.s, pad.s, this.track.total));
-        if (ds < 34 && Math.abs(car.d - pad.d) < 60) {
+        if (ds < PAD_HALF_LEN && Math.abs(car.d - pad.d) < PAD_HALF_WID) {
           car.nitro = Math.min(100, car.nitro + 25);
           car.padsHit++;
           car.padCooldown = this.time + 2;
@@ -253,8 +265,15 @@ export class RaceState {
     if (this.player.finished && !this.results) {
       const { order, pos } = this.positions();
       const winner = order[0];
+      // Time gaps for cars that have not finished yet are estimated from
+      // the distance they still have to cover. The divisor is the winner's
+      // AVERAGE speed (progress / finish time, ~470 px/s here) — the old
+      // hardcoded 140 was a leftover from the 2D game, where cars ran at
+      // ~140 px/s, and it inflated the tail gaps on the results screen 3x
+      // (a real 2.6 s gap printed as 8.0 s).
+      const winnerAvg = winner.finishTime > 0 ? winner.progress / winner.finishTime : 430;
       const gapToFirst =
-        this.player === winner ? 0 : (winner.progress - this.player.progress) / Math.max(140, this.player.v);
+        this.player === winner ? 0 : (winner.progress - this.player.progress) / winnerAvg;
       this.results = {
         position: pos.get(this.player),
         totalTime: this.player.finishTime,
@@ -288,7 +307,13 @@ export class RaceState {
           color: c.color,
           finished: c.finished,
           finishTime: c.finishTime,
-          gap: c === winner ? 0 : (winner.progress - c.progress) / 140,
+          // Clamped at 0: a later finisher's progress can overshoot the
+          // winner's frozen progress by a hair, which used to print "-0.0s".
+          // Finished cars use their exact time gap; unfinished cars get the
+          // distance-to-cover / winner-average-speed estimate (see above).
+          gap: c === winner ? 0
+            : c.finished ? Math.max(0, c.finishTime - winner.finishTime)
+            : Math.max(0, (winner.progress - c.progress) / winnerAvg),
           bestLap: c.bestLap,
         })),
       };

@@ -23,8 +23,26 @@ export class Hud {
     this.mmMinX = Math.min(...xs); this.mmMaxX = Math.max(...xs);
     this.mmMinY = Math.min(...ys); this.mmMaxY = Math.max(...ys);
     this.toastTimer = null;
+    this.popupTimer = null;
     this.countShown = null;
     this.lastPos = null;
+    // Gap-rate tracking (code-study pattern 3): the GAP and BEHIND numbers
+    // carry their rate of change, so you see whether you are catching the
+    // car ahead — or the car behind is catching you.
+    this._prevGap = null;
+    this._prevBehind = null;
+    this._gapRate = 0;
+    this._behindRate = 0;
+  }
+
+  // Rate suffix for a gap number: an arrow + per-second rate, coloured by
+  // whether the change is good for the player. Hidden when the rate is
+  // too small to matter (< 0.1 s/s).
+  _rateSuffix(rate, good) {
+    if (rate === null || Math.abs(rate) < 0.1) return '';
+    const arrow = rate < 0 ? '▼' : '▲';
+    const color = good ? '#7df9ff' : '#ff8a8a';
+    return ` <small style="color:${color}">${arrow}${Math.abs(rate).toFixed(1)}/s</small>`;
   }
 
   showRace() {
@@ -32,6 +50,11 @@ export class Hud {
     $('title').classList.add('hidden');
     $('results').classList.add('hidden');
     $('pause').classList.add('hidden');
+    // Fresh race, fresh gap rates.
+    this._prevGap = null;
+    this._prevBehind = null;
+    this._gapRate = 0;
+    this._behindRate = 0;
   }
 
   showTitle() {
@@ -130,22 +153,46 @@ export class Hud {
     const p = race.player;
     const { order, pos } = race.positions();
     const myPos = pos.get(p);
+    // Once the results panel is up, the in-race transient chips must stay
+    // hidden: the per-frame update runs behind the panel, and a stale
+    // "NITRO READY" chip showing through it reads as a layering bug.
+    const done = !!race.results;
     $('hudLap').innerHTML = `${Math.min(p.lap + 1, TOTAL_LAPS)}<small>/${TOTAL_LAPS}</small>`;
     $('hudPos').innerHTML = `${myPos}<small>/5</small>`;
     const gap = race.gapToAhead(p);
+    if (this._prevGap !== null && dt > 0) {
+      const inst = (gap.seconds - this._prevGap) / dt;
+      if (isFinite(inst)) this._gapRate += (inst - this._gapRate) * Math.min(1, dt * 1.5);
+    }
+    this._prevGap = gap.seconds;
+    // For the gap ahead, shrinking is good — unless we are leading, in
+    // which case a growing lead is good.
+    const gapGood = gap.leading ? this._gapRate > 0 : this._gapRate < 0;
     $('hudGap').innerHTML = gap.leading
-      ? `LEAD ${formatGap(gap.seconds)}<small>s</small>`
-      : `${formatGap(gap.seconds)}<small>s</small>`;
+      ? `LEAD ${formatGap(gap.seconds)}<small>s</small>${this._rateSuffix(this._gapRate, gapGood)}`
+      : `${formatGap(gap.seconds)}<small>s</small>${this._rateSuffix(this._gapRate, gapGood)}`;
     // Nearest threat: how far behind the car chasing you is.
     const behind = race.gapToBehind(p);
+    if (behind.seconds !== null) {
+      if (this._prevBehind !== null && dt > 0) {
+        const inst = (behind.seconds - this._prevBehind) / dt;
+        if (isFinite(inst)) this._behindRate += (inst - this._behindRate) * Math.min(1, dt * 1.5);
+      }
+      this._prevBehind = behind.seconds;
+    } else {
+      this._prevBehind = null;
+      this._behindRate = 0;
+    }
+    // For the car behind, a shrinking gap is bad (they are catching you):
+    // good only when the gap is growing.
     $('hudBehind').innerHTML = behind.seconds === null
       ? '—'
-      : `+${behind.seconds.toFixed(1)}<small>s</small>`;
+      : `+${behind.seconds.toFixed(1)}<small>s</small>${this._rateSuffix(this._behindRate, this._behindRate > 0)}`;
     // Top-bar multiplier chips: the next action's value, visible BEFORE the
     // player does it (retrospective item 2).
     const tier = driftTier(p.driftCharge, p.driftBoostT);
     const chipDrift = $('chipDrift');
-    if (tier > 0) {
+    if (!done && tier > 0) {
       chipDrift.classList.remove('hidden');
       chipDrift.textContent = p.driftBoostT > 0 ? t('driftBoost') : `DRIFT x${tier}`;
       chipDrift.style.color = tier >= 3 ? '#ffd23e' : '#7df9ff';
@@ -156,10 +203,10 @@ export class Hud {
     // a burst is banked — the value of pressing SPACE, shown up front.
     const chipNitro = $('chipNitro');
     const padDs = race.nextPadDs(p);
-    if (padDs !== null && padDs < 600) {
+    if (!done && padDs !== null && padDs < 600) {
       chipNitro.classList.remove('hidden');
       chipNitro.textContent = t('padAhead', { d: Math.round(padDs) });
-    } else if (p.nitro >= 50 && !p.nitroActive) {
+    } else if (!done && p.nitro >= 50 && !p.nitroActive) {
       chipNitro.classList.remove('hidden');
       chipNitro.textContent = t('nitroReady');
     } else {
@@ -168,7 +215,7 @@ export class Hud {
     // Draft: only the "close in" hint lives in the chip row — the big
     // SLIPSTREAM indicator already celebrates the active tow.
     const chipDraft = $('chipDraft');
-    if (!p.drafting && race.carAheadOf(p, 300, 75)) {
+    if (!done && !p.drafting && race.carAheadOf(p, 300, 75)) {
       chipDraft.classList.remove('hidden');
       chipDraft.textContent = t('draftNear');
     } else {
@@ -185,15 +232,15 @@ export class Hud {
     }).join('');
     // Drift meter.
     const driftOn = p.driftCharge > 0.02 || p.driftBoostT > 0;
-    $('driftWrap').classList.toggle('hidden', !driftOn);
+    $('driftWrap').classList.toggle('hidden', done || !driftOn);
     if (driftOn) {
       $('driftBar').style.width = `${(p.driftBoostT > 0 ? 100 : p.driftCharge * 100).toFixed(0)}%`;
       $('driftLabel').textContent = p.driftBoostT > 0 ? t('driftBoost') : 'DRIFT BOOST';
     }
     // Slipstream + off-track indicators.
-    $('draftInd').classList.toggle('hidden', !p.drafting);
+    $('draftInd').classList.toggle('hidden', done || !p.drafting);
     $('draftInd').textContent = `≫ ${t('draft')} ≪`;
-    $('offTrackInd').classList.toggle('hidden', !p.offTrack);
+    $('offTrackInd').classList.toggle('hidden', done || !p.offTrack);
     $('offTrackInd').textContent = t('offTrack');
     // Overtake / passed toasts from position changes.
     if (this.lastPos !== null && myPos !== this.lastPos && race.phase === 'racing') {
@@ -243,6 +290,29 @@ export class Hud {
     el.style.opacity = '1';
     clearTimeout(this.toastTimer);
     this.toastTimer = setTimeout(() => { el.style.opacity = '0'; }, ms);
+  }
+
+  // Floating pickup popup ("+25 NITRO", "DRIFT BOOST!"): the juice that
+  // makes collecting something feel rewarding. A separate element from
+  // the toast so a pickup never clobbers an overtake/lap message.
+  // The animation restarts by removing the class, forcing a reflow, and
+  // re-adding it; the element hides again when the animation ends.
+  popup(text, color = '#00fff0') {
+    const el = $('pickupPop');
+    el.textContent = text;
+    el.style.color = color;
+    el.classList.remove('hidden', 'show');
+    void el.offsetWidth; // restart the animation
+    el.classList.add('show');
+    clearTimeout(this.popupTimer);
+    this.popupTimer = setTimeout(() => el.classList.add('hidden'), 950);
+  }
+
+  // Flash the nitro bar on a pad pickup, so the meter itself celebrates.
+  flashNitro() {
+    const el = $('nitroBarWrap');
+    el.classList.add('flash');
+    setTimeout(() => el.classList.remove('flash'), 350);
   }
 
   setCountdown(value) {

@@ -48,9 +48,8 @@
   #toast { position: absolute; left: 50%; top: 34%; transform: translate(-50%,-50%);
     font-size: 44px; font-weight: 900; color: #ffd23e; text-shadow: 0 0 18px rgba(255,122,26,.9), 0 2px 0 #7a2d00;
     letter-spacing: 2px; text-align: center; opacity: 0; transition: opacity .15s; white-space: nowrap; }
-  /* Pickup popup: the "+25 NITRO" moment. Big, gold/cyan, rises and fades
-     in under a second — the floating score text that makes a pickup feel
-     like a reward instead of a silent meter refill. */
+  /* Pickup popup: big, gold/cyan, rises and fades in under a second —
+     the floating score text that makes a pickup feel like a reward. */
   #pickupPop { position: absolute; left: 50%; top: 30%; transform: translate(-50%,-50%);
     font-size: 46px; font-weight: 900; letter-spacing: 2px; text-align: center; white-space: nowrap;
     color: #00fff0; text-shadow: 0 0 22px rgba(0,255,240,.95), 0 2px 0 rgba(0,40,40,.8);
@@ -74,9 +73,7 @@
   .overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
     background: linear-gradient(180deg, rgba(20,6,40,.42) 0%, rgba(20,6,40,.66) 100%); pointer-events: auto; }
   /* Title panel hugs the LEFT so the orbit flyover — and the five parked
-     sports cars on the grid — show in the open right half. The overlay dim
-     is a horizontal gradient (dark behind the panel, clear over the cars);
-     the old centred panel + full-screen dim hid the cars entirely. */
+     sports cars — show in the open right half. */
   #title { justify-content: flex-start;
     background: linear-gradient(90deg, rgba(20,6,40,.85) 0%, rgba(20,6,40,.65) 38%, rgba(20,6,40,.14) 62%, rgba(20,6,40,0) 78%); }
   #title .panel { margin-left: 28px; max-width: 620px; max-height: 94vh; }

@@ -158,13 +158,11 @@ export class World {
     this.padMeshes = [];
     this.padGlow = [];
     this.padBeams = [];
-    // The Blender-built sports car (game/assets/sportscar.glb, our own
-    // model, made by tools/make_sportscar.py — it replaced the open-wheel
-    // kart in the 2026-12-03 difficulty round; the kart GLB lives on in
-    // git history, not in the game tree). Loads in the background while
-    // the title screen shows; cars built before it arrives use the box car
-    // and are swapped in place once it lands, so a fast START never sees
-    // a missing model.
+    // The Blender-built sports car (assets/sportscar.glb, made by
+    // tools/make_sportscar.py; it replaced the kart in the 2026-12-03
+    // difficulty round). Loads in the background while the title shows;
+    // cars built before it arrives use the box car and are swapped in
+    // place once it lands, so a fast START never sees a missing model.
     this.carTemplate = null;
     this._carPending = false;
     this._raceCars = null;
@@ -214,9 +212,8 @@ export class World {
 
   _buildGround() {
     // Dry coastal ground. It ends at the beach (z=186): the sea used to
-    // start 130 units south of the track and read as a thin band from the
-    // chase cam — now the beach is 30 units off the southern road and the
-    // sea fills the horizon whenever the car heads south.
+    // start 130 units south and read as a thin band — now the beach is
+    // 30 units off the southern road and the sea fills the horizon.
     const gTex = canvasTexture(256, (g, s) => {
       g.fillStyle = '#b08a5e';
       g.fillRect(0, 0, s, s);
@@ -362,9 +359,8 @@ export class World {
     dashGeo.computeVertexNormals();
     this.scene.add(new THREE.Mesh(dashGeo, new THREE.MeshBasicMaterial({ color: 0xffe9a8 })));
 
-    // Rubbered-in racing line: a translucent dark band down the middle of
-    // the road, where the tyres have laid rubber. Sits just above the
-    // asphalt (0.035) so the dashed centre line (0.05) still reads over it.
+    // Rubbered-in racing line: a translucent dark band down the middle
+    // of the road, where the tyres have laid rubber.
     const lineGeo = strip(-1.7, 1.7, () => [0xffffff, 0xffffff], 0.035);
     this.scene.add(new THREE.Mesh(lineGeo, new THREE.MeshStandardMaterial({
       color: 0x241a20, transparent: true, opacity: 0.38,
@@ -532,11 +528,10 @@ export class World {
   }
 
   // The landmark: a red-and-white lighthouse on the beach at the south
-  // end of the west straight (x=30, z=195) — exactly where the cover shot
-  // looks when the car heads south toward the sea. One glance has to read
-  // "sunset coast": the lighthouse + the sea + the low sun do that, where
-  // the sea alone was only a thin band. Its beam sweeps slowly, so the
-  // landmark is alive in motion as well as in stills.
+  // end of the west straight — exactly where the cover shot looks when
+  // the car heads south toward the sea. One glance has to read "sunset
+  // coast": lighthouse + sea + low sun do that. Its beam sweeps slowly,
+  // so the landmark is alive in motion as well as in stills.
   _buildLighthouse() {
     const g = new THREE.Group();
     const white = new THREE.MeshStandardMaterial({ color: 0xf5f5f0, roughness: 0.7 });
@@ -632,9 +627,9 @@ export class World {
     this.camera.lookAt(this._lookAt);
   }
 
-  // Build one car's mesh: the Blender sports car when it has loaded, else
-  // the box car fallback. The GLB is cloned per car and its "Paint"
-  // material is replaced with a per-car instance in the car's colour.
+  // Build one car's mesh: the Blender sports car when loaded, else the
+  // box car fallback. The GLB is cloned per car and its "Paint" material
+  // is replaced with a per-car instance in the car's colour.
   _buildCarMesh(car) {
     if (!this.carTemplate) return buildCarMesh(car.color, car.dark);
     const clone = this.carTemplate.clone(true);
@@ -711,10 +706,7 @@ export class World {
     // The pad IS the pickup zone: the glowing strip is sized to exactly
     // PAD_HALF_LEN x PAD_HALF_WID from track.js — the same numbers the
     // race logic collects on. What you see glowing is what you can
-    // collect; there is no invisible bigger (or smaller) zone. The strip
-    // spans most of the road width, like a Mario Kart boost pad, with
-    // chevrons pointing forward, a glow halo and a vertical light beam so
-    // it reads as a pickup from a distance, not just when you are on it.
+    // collect; there is no invisible bigger (or smaller) zone.
     const chevTex = canvasTexture(256, (g, s) => {
       g.fillStyle = '#003a3a';
       g.fillRect(0, 0, s, s);
@@ -799,7 +791,32 @@ export class World {
     f.userData.life = 0;
     f.userData.max = 0.14 + Math.random() * 0.1;
     f.userData.boost = boost;
+    f.userData.spark = false; // a reused spark sprite is a plain flame now
     f.material.color.setHex(boost ? 0xffd23e : 0xff7a1a);
+  }
+
+  // Barrier-clip spark: one pale-yellow flicker at the car's outer side
+  // (the side that hit the barrier). Reuses the flame pool — a spark is
+  // a short-lived flame sprite with a pale colour.
+  _spawnSpark(car) {
+    const f = this.flamePool.find((fl) => !fl.visible);
+    if (!f) return;
+    const mesh = this.carMeshes.get(car);
+    if (!mesh) return;
+    const side = new THREE.Vector3(-Math.sin(car.angle), 0, Math.cos(car.angle));
+    f.position.copy(mesh.position).addScaledVector(side, (car.mistakeSide || 1) * 1.4 + (Math.random() - 0.5) * 1.2);
+    f.position.y = 0.4 + Math.random() * 0.8;
+    f.rotation.y = -car.angle;
+    f.visible = true;
+    f.userData.life = 0;
+    f.userData.max = 0.25 + Math.random() * 0.15;
+    f.userData.boost = false;
+    f.userData.spark = true; // big + long-lived: must read at chase-cam distance
+    f.material.color.setHex(0xffc93e);
+  }
+
+  burstSparks(car) {
+    for (let i = 0; i < 6; i++) this._spawnSpark(car);
   }
 
   shake(amp, dur) {
@@ -830,10 +847,9 @@ export class World {
     // Lighthouse beam sweeps.
     if (this.lighthouseBeam) this.lighthouseBeam.rotation.y += dt * 0.45;
     // Pickup / boost flash: the paint flares in its OWN colour and decays
-    // over 0.45 s of WALL time (rawDt). Two lessons from the screenshots:
-    // a cyan flash on orange paint adds to white (the car blew out to
-    // white in every shot), and decaying on the clamped render dt
-    // stretched the flash to ~6 s of wall time in headless SwiftShader.
+    // over 0.45 s of WALL time (rawDt). A cyan flash on orange paint adds
+    // to white (the car blew out in every shot), and decaying on the
+    // clamped render dt stretched the flash to ~6 s in headless.
     for (const mesh of this.carMeshes.values()) {
       const u = mesh.userData;
       if (!u.paint) continue;
@@ -870,6 +886,10 @@ export class World {
             if (car.driftCharge > 0.5) this._spawnSmoke(rear.x, 0.5, rear.z, 1);
           }
         }
+        // Barrier-clip sparks: while a car rides the runoff mid-mistake
+        // it keeps throwing sparks off its outer side — the mistake stays
+        // visible for its whole duration, not just the first frame.
+        if (car.mistakeT > 0 && car.offTrack) this._spawnSpark(car);
         // Nitro / drift-boost flames.
         if (car.nitroActive || car.driftBoostT > 0) {
           this._spawnFlame(car, car.driftBoostT > 0);
@@ -898,7 +918,8 @@ export class World {
       if (u.life >= u.max) { f.visible = false; f.material.opacity = 0; continue; }
       const k = u.life / u.max;
       const flick = 0.8 + Math.random() * 0.5;
-      f.scale.set(flick * (u.boost ? 1.5 : 1), flick, flick);
+      const s = flick * (u.boost ? 1.5 : u.spark ? 2.5 : 1);
+      f.scale.set(s, s, s);
       f.material.opacity = 0.95 * (1 - k);
     }
 
@@ -906,11 +927,10 @@ export class World {
     this.renderer.render(this.scene, this.camera);
   }
 
-  // Camera lean (code-study pattern 9: the camera is part of the UI): when
-  // a rival is close ahead, bias the look target a little toward them, so
-  // the camera shows what you are chasing instead of only empty road.
-  // The bias is small (at most `maxLean` world units) and fades with
-  // distance, so the framing never swings wildly in a train.
+  // Camera lean (code-study pattern 9: the camera is part of the UI):
+  // when a rival is close ahead, bias the look target a little toward
+  // them, so the camera shows what you are chasing. The bias is small
+  // (at most `maxLean` world units) and fades with distance.
   _leanLook(look, race, player, maxLean) {
     if (!race || !player) return;
     const threat = race.carAheadOf(player, 260, 200);
@@ -924,8 +944,8 @@ export class World {
   }
 
   // Orbit pose for a given orbitT (shared by the flyover and the snap):
-  // the camera glides along the circuit, looking 260 px ahead down the
-  // road. The first ~600 px glide low and close past the parked grid cars.
+  // the camera glides along the circuit, looking 260 px ahead. The
+  // first ~600 px glide low and close past the parked grid cars.
   _orbitPose(orbitT) {
     const s = ((orbitT - 400) % this.track.total + this.track.total) % this.track.total;
     const p = trackPointAt(this.track, s);
@@ -934,11 +954,9 @@ export class World {
     const side = 60 + (260 - 60) * showK;
     const height = 6 + (17 - 6) * showK;
     // The title panel hugs the LEFT, so the road must sit in the open
-    // RIGHT half: shift the look point 120 px to the LEFT of the road
-    // (left of the heading is (sin a, -cos a) in track coords). Without
-    // this the road is centred and the parked grid cars hide behind the
-    // panel — the camera was correctly ON the grid and the cars were
-    // still invisible, because they were in the middle of the frame.
+    // RIGHT half: shift the look point 120 px to the LEFT of the road.
+    // Without this the road is centred and the parked grid cars hide
+    // behind the panel.
     const lookOff = 120;
     const lx = Math.sin(p.angle) * lookOff;
     const ly = -Math.cos(p.angle) * lookOff;
@@ -952,12 +970,10 @@ export class World {
 
   // Snap the title camera to the orbit start (400 px before the start
   // line, low and close past the grid) and restart the flyover there.
-  // The camera used to lerp in from its spawn point (90,20,130) at 1.2/s,
-  // so the title's first seconds showed a slow glide from the wrong side
-  // of the map — and at low frame rates the lerp never caught the orbit
-  // before it had passed the grid, so the parked cars were never in
-  // frame at all. Snapping makes the first frame already show the cars,
-  // on any machine at any frame rate; the flyover still runs from there.
+  // The camera used to lerp in from its spawn point, so the title's first
+  // seconds showed a slow glide from the wrong side of the map — and at
+  // low frame rates the lerp never caught the orbit. Snapping makes the
+  // first frame already show the cars, at any frame rate.
   snapOrbit() {
     this.orbitT = 0;
     const { desired, look } = this._orbitPose(0);
@@ -973,8 +989,7 @@ export class World {
     if (this.camMode === 'orbit' || !player) {
       // Title flyover: glide along the circuit, looking ahead down the road.
       // The orbit starts 400 px BEFORE the start line, so the five parked
-      // grid cars stay ahead in frame for the first ~15 s — the title
-      // screen previews the cars instead of an empty track.
+      // grid cars stay ahead in frame for the first ~15 s.
       this.orbitT += dt * 26;
       ({ desired, look } = this._orbitPose(this.orbitT));
       const k = 1 - Math.exp(-1.2 * dt);

@@ -44,6 +44,17 @@ export function createCar(def) {
     avoidTimer: 0,
     passTarget: null,
     telegraph: 0,
+    // Chase pressure (ai.js): smoothed pace multiplier vs the player.
+    chaseBoost: 1,
+    // AI mistake (ai.js): seconds left running wide, outside of the
+    // corner, and the corner-entry edge flag. mistakeFired is consumed
+    // by race.js; lastMistakeAt enforces the 8 s cooldown.
+    mistakeT: 0,
+    mistakeSide: 0,
+    mistakeFired: false,
+    inCorner: false,
+    lastMistakeAt: -999,
+    mistakes: 0,
     padsHit: 0,
     draftTime: 0,
     contacts: 0,
@@ -163,18 +174,15 @@ export function stepCar(car, input, track, dt, opts) {
   return car;
 }
 
-// Bump only: push two overlapping cars apart laterally and trade a little
-// speed. Nobody ever gets stuck or spun out.
-//
-// The separation is GENTLE on purpose (4 px per substep per car, and the
-// faster car keeps 85% of the speed difference). The old values (14 px,
-// 60%) were violent: a touch shoved the cars 28 px apart in one substep,
-// so the "distinct bump" counter in race.js saw touch-separate-retouch
-// cycles at ~10 Hz and a 3-lap race reported 60-400 bumps — and the
-// outside car got flung into the runoff (d=110) by the shove itself.
-// With a gentle push the cars separate in ~0.15 s, a sustained rub counts
-// as the one bump it is, and rubbing still costs speed (the gap closes by
-// ~15% a substep while they overlap) without being a crash.
+// Bump only: push two overlapping cars apart laterally and trade a
+// little speed. Nobody ever gets stuck or spun out. The separation is
+// GENTLE on purpose (4 px per substep per car, faster car keeps 85% of
+// the speed difference): the old values (14 px, 60%) were violent — a
+// touch shoved the cars 28 px apart in one substep, so the "distinct
+// bump" counter saw touch-separate-retouch cycles at ~10 Hz and a race
+// reported 60-400 bumps, and the outside car got flung into the runoff
+// by the shove itself. Gentle: a rub separates in ~0.15 s and counts as
+// the one bump it is, and rubbing still costs speed.
 export function resolveContact(a, b) {
   const ds = Math.abs(a.s - b.s);
   const dd = Math.abs(a.d - b.d);

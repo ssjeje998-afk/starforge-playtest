@@ -113,12 +113,41 @@ function stageRace(r) {
       car.lapStart = 0;
       car.v = 260;
     });
+  } else if (SHOT === 'mistake') {
+    // Hairpin: lead rival just ahead of the player, about to clip the
+    // barrier — the race fires that rival's mistake at the green light,
+    // so the shot shows the wide car + sparks + toast, i.e. WHY the
+    // rival dropped back.
+    let bestS = 0, bestC = 0;
+    for (let s = 0; s < track.total; s += 40) {
+      const c = Math.abs(trackCurvatureAt(track, s));
+      if (c > bestC) { bestC = c; bestS = s; }
+    }
+    const base = bestS - 700;
+    // Player 500 px behind the lead rival: at the mistake pace the pass
+    // takes ~4 s, so the slow headless capture still lands while the
+    // rival is ahead, wide and sparking.
+    const offsets = [500, 0, 90, 270, 360];
+    r.cars.forEach((car, i) => {
+      car.s = ((base - offsets[i]) % track.total + track.total) % track.total;
+      car.d = (i % 2 ? 35 : -35);
+      car.armed = true;
+      car.lap = 0;
+      car.lapStart = 0;
+      car.v = 260;
+    });
+    // Lead rival already wide in the runoff (past HALF_WIDTH 95) so the
+    // framing is right even before the sim starts moving it.
+    const lead = r.cars[1];
+    lead.d = (Math.sign(trackCurvatureAt(track, lead.s)) || 1) * 130;
+    // Staging pace: the rival holds 0.85x while mistaking (real races
+    // use 0.65x), so it stays ahead for the whole slow capture.
+    lead.mistakeTarget = 0.85;
+    r.stageMistake = lead;
   } else if (SHOT === 'coast') {
-    // West straight, heading SOUTH toward the sea: the chase cam looks down
-    // the road at the beach, the sea and the islands on the horizon, with
-    // the sunset ahead-left — the cover shot must read "sunset coast" at a
-    // glance, not "a road in a desert". (s=350 on the main straight looks
-    // east, so the sea sits 90° off-axis and never enters the frame.)
+    // West straight, heading SOUTH toward the sea: the chase cam looks
+    // down the road at the beach, the sea and the islands, with the
+    // sunset ahead-left — the cover shot must read "sunset coast".
     const base = 6450;
     const offsets = [180, 0, 90, 270, 360];
     r.cars.forEach((car, i) => {
@@ -158,7 +187,7 @@ function stageRace(r) {
 function startRace() {
   sound.ensure();
   race = new RaceState(world.track, difficulty);
-  if (SHOT === 'hairpin' || SHOT === 'draft' || SHOT === 'coast') stageRace(race);
+  if (SHOT === 'hairpin' || SHOT === 'draft' || SHOT === 'coast' || SHOT === 'mistake') stageRace(race);
   world.clearCars();
   world.addCars(race.cars);
   world.addPads(race.pads);
@@ -266,12 +295,12 @@ function loop() {
   if (dt > 0) fpsEMA += (1 / Math.max(dt, 1e-3) - fpsEMA) * 0.02;
 
   if (scene === 'race' && race && !paused) {
-    // Fixed-substep sim: up to 16 x 1/30 s per frame (x SIM).
-    // The accumulator is persistent: the old code rebuilt the budget
-    // fresh every frame and threw the leftover away, so at >30 fps a
-    // 16.7 ms frame never reached one 1/30 s step and the sim froze —
-    // countdown stuck on "3" on real 60 Hz displays, while headless
-    // SwiftShader (~1.5 fps) worked fine and hid the bug.
+    // Fixed-substep sim: up to 16 x 1/30 s per frame (x SIM). The
+    // accumulator is persistent: the old code rebuilt the budget fresh
+    // every frame and threw the leftover away, so at >30 fps a 16.7 ms
+    // frame never reached one 1/30 s step and the sim froze — countdown
+    // stuck on "3" on real 60 Hz displays, while headless (~1.5 fps)
+    // worked fine and hid the bug.
     simAcc += Math.min(0.5, rawDt) * SIM;
     const step = 1 / 30;
     let n = 0;
@@ -341,6 +370,8 @@ function loop() {
     totalTime: race && race.results ? race.results.totalTime : null,
     tipKey: race && race.results ? race.results.tipKey || null : null,
     behindGap: race ? race.gapToBehind(race.player).seconds : null,
+    mistakes: race ? race.mistakes.length : 0,
+    mistakeActive: race ? race.cars.some((c) => c.mistakeT > 0) : false,
     driftTier: race ? driftTier(race.player.driftCharge, race.player.driftBoostT) : 0,
     padDs: race ? race.nextPadDs(race.player) : null,
     padCount: race ? race.pads.length : 0,
@@ -380,16 +411,25 @@ function stepRace(simDt) {
       else if (ev.lap < TOTAL_LAPS) hud.toast(`LAP ${ev.lap + 1}/${TOTAL_LAPS}`, '#ffffff');
       sound.blip(880, 0.18, 'triangle', 0.16);
     } else if (ev.type === 'pad' && ev.car.isPlayer) {
-      // Pad pickup — the juice round: floating "+25 NITRO" popup, FOV
-      // kick, car paint flash, nitro-bar flash, small shake, and a
-      // three-note chime + whoosh. Every channel fires within the same
-      // frame the meter refills, so the pickup feels earned.
+      // Pad pickup: floating "+25 NITRO" popup, FOV kick, paint flash,
+      // nitro-bar flash, small shake, chime + whoosh — all in the frame
+      // the meter refills, so the pickup feels earned.
       sound.pad();
       hud.popup('+25 NITRO', '#00fff0');
       hud.flashNitro();
       world.kickFov(5);
       world.flashCar(ev.car);
       world.shake(0.15, 0.12);
+    } else if (ev.type === 'mistake') {
+      // A rival clipped the barrier: name them, flash their paint, burst
+      // sparks at the car, low thud — the player must SEE why the rival
+      // dropped back. (Continuous sparks while the car rides the runoff
+      // come from world.update, which watches mistakeT.)
+      hud.toast(t('mistake', { name: ev.car.name.split(' ')[0] }), '#ff9a5c', 1800);
+      world.flashCar(ev.car);
+      world.burstSparks(ev.car);
+      sound.thud();
+      if (race.carAheadOf(race.player, 300, 200) === ev.car) world.shake(0.2, 0.12);
     } else if (ev.type === 'contact' && (ev.a.isPlayer || ev.b.isPlayer)) {
       world.shake(0.3, 0.12);
       sound.thud();
@@ -430,7 +470,7 @@ toTitle(); // parks the five sports cars on the grid behind the title panel
 hud.setLabels();
 if (SHOT === 'results' || params.get('ff') === '1') {
   stageResults();
-} else if (SHOT === 'hairpin' || SHOT === 'draft' || SHOT === 'coast') {
+} else if (SHOT === 'hairpin' || SHOT === 'draft' || SHOT === 'coast' || SHOT === 'mistake') {
   startRace();
 }
 requestAnimationFrame(loop);

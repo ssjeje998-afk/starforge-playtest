@@ -26,18 +26,18 @@ export class Hud {
     this.popupTimer = null;
     this.countShown = null;
     this.lastPos = null;
-    // Gap-rate tracking (code-study pattern 3): the GAP and BEHIND numbers
-    // carry their rate of change, so you see whether you are catching the
-    // car ahead — or the car behind is catching you.
+    // Gap-rate tracking (code-study pattern 3): the GAP and BEHIND
+    // numbers carry their rate of change, so you see whether you are
+    // catching the car ahead — or being caught.
     this._prevGap = null;
     this._prevBehind = null;
     this._gapRate = 0;
     this._behindRate = 0;
   }
 
-  // Rate suffix for a gap number: an arrow + per-second rate, coloured by
-  // whether the change is good for the player. Hidden when the rate is
-  // too small to matter (< 0.1 s/s).
+  // Rate suffix for a gap number: an arrow + per-second rate, coloured
+  // by whether the change is good for the player. Hidden when the rate
+  // is too small to matter (< 0.1 s/s).
   _rateSuffix(rate, good) {
     if (rate === null || Math.abs(rate) < 0.1) return '';
     const arrow = rate < 0 ? '▼' : '▲';
@@ -292,11 +292,10 @@ export class Hud {
     this.toastTimer = setTimeout(() => { el.style.opacity = '0'; }, ms);
   }
 
-  // Floating pickup popup ("+25 NITRO", "DRIFT BOOST!"): the juice that
-  // makes collecting something feel rewarding. A separate element from
-  // the toast so a pickup never clobbers an overtake/lap message.
-  // The animation restarts by removing the class, forcing a reflow, and
-  // re-adding it; the element hides again when the animation ends.
+  // Floating pickup popup ("+25 NITRO", "DRIFT BOOST!"): a separate
+  // element from the toast so a pickup never clobbers an overtake/lap
+  // message. The animation restarts by removing the class, forcing a
+  // reflow, and re-adding it.
   popup(text, color = '#00fff0') {
     const el = $('pickupPop');
     el.textContent = text;

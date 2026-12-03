@@ -2,14 +2,14 @@
 // nitro pads, contacts and finish order. Pure math, no Phaser: the headless
 // tests run whole races through this in Node.
 import { stepCar, resolveContact, createCar } from './car.js';
-import { aiInput, isDrafting, DIFFICULTY } from './ai.js';
+import { aiInput, isDrafting, DIFFICULTY, MISTAKE_AHEAD_WINDOW } from './ai.js';
 import { nitroPads, wrapDelta, trackCurvatureAt, PAD_HALF_LEN, PAD_HALF_WID } from './track.js';
 
 export const TOTAL_LAPS = 3;
 
-// The fix tip for the results screen: a pure function of the run's
-// telemetry, so the headless tests can check every branch. Priority is the
-// biggest concrete loss: hairpin > off-track > contacts > draft > consistency.
+// Fix tip for the results screen: pure function of the run's telemetry,
+// so tests can check every branch. Priority = biggest concrete loss:
+// hairpin > off-track > contacts > draft > consistency.
 export function pickTip(s) {
   if (s.hairpinLoss > 0.3) return { key: 'tipHairpin', params: { s: s.hairpinLoss.toFixed(1) } };
   if (s.offTrackTime > 2) return { key: 'tipOffTrack', params: { s: s.offTrackTime.toFixed(1) } };
@@ -24,8 +24,8 @@ export function pickTip(s) {
 
 export const RIVALS = [
   // Skill spread is tight on purpose (0.97-1.00): a 0.94 back marker fell
-  // 11+ s behind in a 3-lap race — alone, with no draft to catch — and a
-  // good player could lap them. Three seconds cover the field now.
+  // 11+ s behind in a 3-lap race, alone with no draft to catch, and a good
+  // player could lap them. Three seconds cover the field now.
   { name: 'Mara Voss', color: 0x18b8a6, dark: 0x0e6b60, style: 'Smooth', skill: 0.98, lineOffset: -18, seed: 2 },
   { name: 'Kenji Arai', color: 0x8b5cf6, dark: 0x5b21b6, style: 'Aggressive', skill: 1.0, lineOffset: 12, seed: 3 },
   { name: 'Lena Cruz', color: 0x84cc16, dark: 0x4d7c0f, style: 'Steady', skill: 0.97, lineOffset: 30, seed: 4 },
@@ -49,6 +49,17 @@ export class RaceState {
     this.results = null;
     this.fastestLap = null;
     this.fastestLapBy = null;
+    // Lead-change telemetry (bookkeeping only): every player position
+    // change is one car passed or passed by; mistakes are the AI
+    // barrier-clip events; maxAiLead is the largest lead any rival ever
+    // held over the player, in seconds.
+    this.mistakes = [];
+    this.leadChanges = 0;
+    this.playerOvertakes = 0;
+    this.aiOvertakesPlayer = 0;
+    this.maxAiLead = 0;
+    this._lastPlayerPos = null;
+    this.stageMistake = null; // ?shot=mistake: car to clip at the green light
     // Hairpin = the tightest corner on the circuit (max |curvature|): the
     // fix-tip telemetry compares every car's time through this zone.
     let hairS = 0, hairC = 0;
@@ -59,12 +70,9 @@ export class RaceState {
     this.hairpinS = hairS;
 
     // Staggered single-file grid: one car per row, 120 px apart,
-    // alternating sides. The old two-per-row grid (rows 70 px apart) put
-    // all five cars inside each other's contact range at the green light,
-    // so the first 10 s of every race were a 50-bump pile-up while they
-    // converged on the racing line. A staggered grid is also how a real
-    // race starts — the field sorts itself out down the start straight
-    // instead of in the first corner.
+    // alternating sides. The old two-per-row grid put all five cars
+    // inside each other's contact range at the green light, so the first
+    // 10 s of every race were a 50-bump pile-up.
     const grid = [
       { d: -45, s: 0 },
       { d: 45, s: -120 },
@@ -83,9 +91,8 @@ export class RaceState {
       this.cars.push(car);
     });
     this.player = this.cars[0];
-    // Stagger the grid so nobody starts overlapped: s wraps, so place the
-    // back markers just behind the line and count their first crossing as
-    // the race start, not a lap.
+    // Back markers sit just behind the line (s wraps): their first
+    // crossing arms them and starts lap 1, it is not a lap.
     for (const car of this.cars) {
       car.lap = 0;
       // Armed = already past the line at the green light (the polesitter).
@@ -94,12 +101,10 @@ export class RaceState {
       car.armed = car.s < track.total * 0.25;
     }
     // Position every car on the grid now. stepCar only runs while racing,
-    // so without this the cars sit at x=0,y=0 (world corner) through the
-    // whole countdown: the camera follows the player sprite there instead
-    // of the start line, and no car is visible at the green light. dt=0
-    // moves nothing; it only runs the final positioning block. progress is
-    // restored: back markers' wrapped s would otherwise sort them first
-    // in the tower / gap display before the race starts.
+    // so without this the cars sit at x=0,y=0 through the countdown and
+    // no car is visible at the green light. dt=0 moves nothing; it only
+    // runs the final positioning block. progress is restored: back
+    // markers' wrapped s would otherwise sort them first in the tower.
     for (const car of this.cars) {
       const progress = car.progress;
       stepCar(car, { throttle: 0, brake: 0, steer: 0, nitro: false }, track, 0, { baseMax: 380, draft: false });
@@ -175,6 +180,18 @@ export class RaceState {
       if (this.countdown <= 0) {
         this.phase = 'racing';
         this.events.push({ type: 'go', time: this.time });
+        // Staged mistake (?shot=mistake): the lead rival clips the
+        // barrier at the green light. 8 s (a real one is 1.5 s) because
+        // each SwiftShader capture eats ~4 s of race time.
+        if (this.stageMistake) {
+          const car = this.stageMistake;
+          car.mistakeT = 8.0;
+          car.mistakeSide = Math.sign(trackCurvatureAt(this.track, car.s)) || 1;
+          car.lastMistakeAt = 0;
+          car.mistakes = (car.mistakes || 0) + 1;
+          car.mistakeFired = true;
+          this.stageMistake = null;
+        }
         // The clock starts at the green light, so total time is the sum
         // of the lap times — the 3.2 s countdown is not part of the race.
         this.time = 0;
@@ -189,7 +206,10 @@ export class RaceState {
       const draft = isDrafting(car, this);
       if (draft) car.draftTime += dt;
       const prevS = car.s;
-      stepCar(car, input, this.track, dt, { baseMax: car.isPlayer ? diff.playerMax : diff.aiMax, draft });
+      // Chase pressure raises the AI's straight-line cap too (ai.js
+      // smooths chaseBoost and uses it for the target); a car already
+      // at its cap could not go faster on target alone.
+      stepCar(car, input, this.track, dt, { baseMax: car.isPlayer ? diff.playerMax : diff.aiMax * (car.chaseBoost || 1), draft });
       // Fix-tip telemetry (bookkeeping only): hairpin-zone crossings and
       // time spent off the road. Never touches the physics above.
       const inZone = Math.abs(wrapDelta(car.s, this.hairpinS, this.track.total)) < 250;
@@ -231,6 +251,36 @@ export class RaceState {
       }
       car.progress = car.lap * this.track.total + car.s;
     }
+    // Mistake events: ai.js sets car.mistakeFired; the race records the
+    // beat and emits the event for the scene (toast + sparks + thud).
+    for (const car of this.cars) {
+      if (car.mistakeFired) {
+        car.mistakeFired = false;
+        const gapSec = wrapDelta(car.progress, this.player.progress, this.track.total * 3) / Math.max(140, car.v);
+        this.mistakes.push({ name: car.name, time: +this.time.toFixed(1), lap: car.lap, s: Math.round(car.s), aheadOfPlayer: gapSec > 0 && gapSec < MISTAKE_AHEAD_WINDOW });
+        this.events.push({ type: 'mistake', car, time: this.time });
+      }
+    }
+    // Lead-change telemetry: sample the player's position every substep.
+    // Each change is one car passed or passed by. Only while the player
+    // is still racing, and only after the field has sorted itself out
+    // (race.time > 3): at the green light the un-armed back markers
+    // still carry progress ≈ 7900 while the player sits at ~0, so they
+    // sort "ahead" for the first second — phantom lead changes.
+    if (this.time > 3 && !this.player.finished) {
+      const { order, pos } = this.positions();
+      const pPos = pos.get(this.player);
+      if (this._lastPlayerPos !== null && pPos !== this._lastPlayerPos) {
+        this.leadChanges++;
+        if (pPos < this._lastPlayerPos) this.playerOvertakes++;
+        else this.aiOvertakesPlayer++;
+      }
+      this._lastPlayerPos = pPos;
+      if (pPos > 1) {
+        const leadSec = (order[0].progress - this.player.progress) / Math.max(140, this.player.v);
+        if (leadSec > this.maxAiLead) this.maxAiLead = leadSec;
+      }
+    }
     // Contacts: bump only, counted once per distinct bump (first touch).
     for (let i = 0; i < this.cars.length; i++) {
       for (let j = i + 1; j < this.cars.length; j++) {
@@ -267,10 +317,9 @@ export class RaceState {
       const winner = order[0];
       // Time gaps for cars that have not finished yet are estimated from
       // the distance they still have to cover. The divisor is the winner's
-      // AVERAGE speed (progress / finish time, ~470 px/s here) — the old
-      // hardcoded 140 was a leftover from the 2D game, where cars ran at
-      // ~140 px/s, and it inflated the tail gaps on the results screen 3x
-      // (a real 2.6 s gap printed as 8.0 s).
+      // AVERAGE speed (progress / finish time, ~470 px/s) — the old
+      // hardcoded 140 was a leftover from the 2D game (~140 px/s) and it
+      // inflated the tail gaps on the results screen 3x.
       const winnerAvg = winner.finishTime > 0 ? winner.progress / winner.finishTime : 430;
       const gapToFirst =
         this.player === winner ? 0 : (winner.progress - this.player.progress) / winnerAvg;
@@ -282,6 +331,16 @@ export class RaceState {
         fastestLap: this.fastestLap,
         fastestLapBy: this.fastestLapBy,
         gapToFirst,
+        // Race drama, for the probe and the results screen: lead changes,
+        // AI passes of the player, the biggest rival lead, and every
+        // barrier-clip mistake with its context.
+        raceStats: {
+          leadChanges: this.leadChanges,
+          playerOvertakes: this.playerOvertakes,
+          aiOvertakesPlayer: this.aiOvertakesPlayer,
+          maxAiLead: +this.maxAiLead.toFixed(2),
+          mistakes: this.mistakes.map((m) => ({ ...m })),
+        },
         tipStats: {
           hairpinLoss: (() => {
             const zoneBest = (c) => (c.zoneTimes.length ? Math.min(...c.zoneTimes) : null);
@@ -308,9 +367,9 @@ export class RaceState {
           finished: c.finished,
           finishTime: c.finishTime,
           // Clamped at 0: a later finisher's progress can overshoot the
-          // winner's frozen progress by a hair, which used to print "-0.0s".
-          // Finished cars use their exact time gap; unfinished cars get the
-          // distance-to-cover / winner-average-speed estimate (see above).
+          // winner's frozen progress by a hair, which used to print
+          // "-0.0s". Finished cars use their exact time gap; unfinished
+          // cars get the distance / winner-average-speed estimate.
           gap: c === winner ? 0
             : c.finished ? Math.max(0, c.finishTime - winner.finishTime)
             : Math.max(0, (winner.progress - c.progress) / winnerAvg),

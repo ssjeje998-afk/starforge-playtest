@@ -1,6 +1,4 @@
-// audio.js — every sound is synthesized with WebAudio: no audio files, no
-// network. Engine hum follows speed, a sunset chord loop plays under the
-// race, and short blips cover countdown, pads, contact and the finish.
+// audio.js — every sound synthesized with WebAudio, no audio files.
 export class SoundEngine {
   constructor() {
     this.ctx = null;

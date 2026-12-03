@@ -1,5 +1,4 @@
-// hud.js — DOM HUD for the 3D game: top bar, position tower, corner minimap,
-// toasts, countdown, tutorial bar, title/results panels. No WebGL here.
+// hud.js — DOM HUD for the 3D game. No WebGL here.
 import { buildTrack } from './track.js';
 import { formatTime, ACHIEVEMENTS, loadUnlocked, loadBest } from './achievements.js';
 import { t, LANGUAGES, getLang } from './i18n.js';

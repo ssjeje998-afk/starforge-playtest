@@ -1,9 +1,7 @@
-// world.js — the 3D Sunset Coast: road ribbon, sunset sky, trackside props,
-// low-poly cars, particles, chase/hood camera. Fresh Three.js rendering;
-// the race rules live in race.js / car.js / track.js (same game, ported).
+// world.js — the 3D Sunset Coast (Three.js). Race rules live in race.js.
 import * as THREE from 'three';
 import { GLTFLoader } from '../vendor/three-addons/loaders/GLTFLoader.js';
-import { buildTrack, trackPointAt, HALF_WIDTH, PAD_HALF_LEN, PAD_HALF_WID, wrapDelta } from './track.js';
+import { buildTrack, trackPointAt, obstacles, HALF_WIDTH, PAD_HALF_LEN, PAD_HALF_WID, wrapDelta } from './track.js';
 
 export const SCALE = 0.08; // 1 px of the 2D track = 0.08 world units
 const ROAD_HALF = HALF_WIDTH * SCALE; // 7.6
@@ -413,7 +411,7 @@ export class World {
     barriers.castShadow = true;
     barriers.receiveShadow = true;
     this.scene.add(barriers);
-    // Orange caps on the barriers — a colour accent that reads at speed.
+    // Orange caps on the barriers.
     const capGeo = new THREE.BoxGeometry(2.44, 0.14, 0.44);
     const capMat = new THREE.MeshStandardMaterial({ color: 0xe86a1e, roughness: 0.6 });
     const caps = new THREE.InstancedMesh(capGeo, capMat, spots.length);
@@ -425,7 +423,7 @@ export class World {
     });
     this.scene.add(caps);
 
-    // Palms: instanced trunks + instanced fronds, scattered outside the road.
+    // Palms, scattered outside the road.
     const palmSpots = [];
     for (let i = 0; i < n; i += 9) {
       const p = pts[i];
@@ -440,28 +438,80 @@ export class World {
     trunkGeo.translate(0, 0.5, 0);
     const trunkMat = new THREE.MeshStandardMaterial({ color: 0x7a5230, roughness: 1 });
     const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, palmSpots.length);
-    const frondGeo = new THREE.BoxGeometry(3.6, 0.1, 0.9);
-    frondGeo.translate(1.8, 0, 0);
+    // Fronds are tapered cone blades (wide at the trunk, sharp at the
+    // tip), flattened and drooped — not flat planks. Two rings alternate:
+    // an upper ring angled up, a lower ring drooping further.
+    const frondGeo = new THREE.ConeGeometry(0.55, 3.8, 4);
+    frondGeo.rotateZ(-Math.PI / 2);
+    frondGeo.scale(1, 0.22, 1);
+    frondGeo.translate(1.9, 0, 0);
     const frondMat = new THREE.MeshStandardMaterial({ color: 0x2f7a3d, roughness: 0.9, side: THREE.DoubleSide });
-    const fronds = new THREE.InstancedMesh(frondGeo, frondMat, palmSpots.length * 6);
+    const fronds = new THREE.InstancedMesh(frondGeo, frondMat, palmSpots.length * 8);
     palmSpots.forEach((s, i) => {
       e.set(0, rnd() * Math.PI * 2, s.lean);
       q.setFromEuler(e);
       m4.compose(new THREE.Vector3(s.x, 0, s.z), q, new THREE.Vector3(1, s.h, 1));
       trunks.setMatrixAt(i, m4);
-      for (let f = 0; f < 6; f++) {
-        const a = (f / 6) * Math.PI * 2 + rnd() * 0.4;
-        e.set(0, a, 0.5 + rnd() * 0.25);
+      for (let f = 0; f < 8; f++) {
+        const a = (f / 8) * Math.PI * 2 + rnd() * 0.3;
+        const low = f % 2;
+        e.set(0, a, 0.35 + low * 0.45 + rnd() * 0.2);
         q.setFromEuler(e);
-        m4.compose(new THREE.Vector3(s.x, s.h, s.z), q, new THREE.Vector3(1, 1, 1));
-        fronds.setMatrixAt(i * 6 + f, m4);
+        m4.compose(new THREE.Vector3(s.x, s.h - low * 0.4, s.z), q, new THREE.Vector3(1, 1, 1));
+        fronds.setMatrixAt(i * 8 + f, m4);
       }
     });
     trunks.castShadow = true;
     fronds.castShadow = true;
     this.scene.add(trunks, fronds);
 
-    // Grandstand on the north side of the start straight.
+    // Broadleaf trees (round canopy) for variety, every 13th sample.
+    const broad = [];
+    for (let i = 4; i < n; i += 13) {
+      const p = pts[i];
+      const side = rnd() > 0.5 ? 1 : -1;
+      const off = side * (ROAD_HALF + 9 + rnd() * 12);
+      const x = p.x + p.lx * off, z = p.z + p.lz * off;
+      if (z > 165 || x < 4 || x > 284 || z < 4 || z > 188) continue;
+      if (Math.abs(x - 112) < 26 && Math.abs(z - 128) < 12) continue;
+      broad.push({ x, z, h: 4 + rnd() * 2.5, r: 2.2 + rnd() * 1.2 });
+    }
+    const bTrunks = new THREE.InstancedMesh(trunkGeo, trunkMat, broad.length);
+    const canopyGeo = new THREE.IcosahedronGeometry(1, 0);
+    const canopyMat = new THREE.MeshStandardMaterial({ color: 0x2e6b2a, roughness: 1, flatShading: true });
+    const canopies = new THREE.InstancedMesh(canopyGeo, canopyMat, broad.length);
+    broad.forEach((s, i) => {
+      e.set(0, rnd() * Math.PI * 2, (rnd() - 0.5) * 0.15);
+      q.setFromEuler(e);
+      m4.compose(new THREE.Vector3(s.x, 0, s.z), q, new THREE.Vector3(1, s.h, 1));
+      bTrunks.setMatrixAt(i, m4);
+      m4.compose(new THREE.Vector3(s.x, s.h + s.r * 0.7, s.z), q, new THREE.Vector3(s.r, s.r * 0.85, s.r));
+      canopies.setMatrixAt(i, m4);
+    });
+    bTrunks.castShadow = true; canopies.castShadow = true;
+    this.scene.add(bTrunks, canopies);
+
+    // Obstacles on the road (from track.js): the visible hazard IS the
+    // collision zone in race.js. Cones orange, rocks dark grey.
+    const obs = obstacles(this.track);
+    const mkObs = (geo, mat, list) => {
+      const m = new THREE.InstancedMesh(geo, mat, list.length);
+      list.forEach((ob, i) => {
+        const p = trackPointAt(this.track, ob.s);
+        const x = (p.x - Math.sin(p.angle) * ob.d) * SCALE;
+        const z = (p.y + Math.cos(p.angle) * ob.d) * SCALE;
+        e.set(0, rnd() * Math.PI * 2, 0);
+        q.setFromEuler(e);
+        m4.compose(new THREE.Vector3(x, 0.55, z), q, new THREE.Vector3(1, 1, 1));
+        m.setMatrixAt(i, m4);
+      });
+      m.castShadow = true;
+      this.scene.add(m);
+    };
+    mkObs(new THREE.ConeGeometry(0.5, 1.2, 8), new THREE.MeshStandardMaterial({ color: 0xff6a00, roughness: 0.6 }), obs.filter((o) => o.k === 0));
+    mkObs(new THREE.DodecahedronGeometry(0.9, 0), new THREE.MeshStandardMaterial({ color: 0x4a4a52, roughness: 1, flatShading: true }), obs.filter((o) => o.k === 1));
+
+    // Grandstand, north side of the start straight.
     const stand = new THREE.Group();
     const concrete = new THREE.MeshStandardMaterial({ color: 0xcfc8bd, roughness: 0.9 });
     const roofMat = new THREE.MeshStandardMaterial({ color: 0xff7a1a, roughness: 0.6 });
@@ -480,7 +530,7 @@ export class World {
       post.position.set(px, 4.8, -9);
       stand.add(post);
     }
-    // Crowd: colourful dots on the tiers.
+    // Crowd dots on the tiers.
     const crowdGeo = new THREE.BoxGeometry(0.7, 0.9, 0.7);
     const crowdMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8 });
     const crowd = new THREE.InstancedMesh(crowdGeo, crowdMat, 120);
@@ -703,10 +753,7 @@ export class World {
   }
 
   addPads(pads) {
-    // The pad IS the pickup zone: the glowing strip is sized to exactly
-    // PAD_HALF_LEN x PAD_HALF_WID from track.js — the same numbers the
-    // race logic collects on. What you see glowing is what you can
-    // collect; there is no invisible bigger (or smaller) zone.
+    // The pad IS the pickup zone (PAD_HALF_LEN x PAD_HALF_WID).
     const chevTex = canvasTexture(256, (g, s) => {
       g.fillStyle = '#003a3a';
       g.fillRect(0, 0, s, s);
@@ -741,8 +788,7 @@ export class World {
       glow.position.set(x, 0.8, z);
       glow.scale.set(13, 7, 1);
       this.scene.add(glow);
-      // Light beam: a tall additive beacon above the pad, so the pickup
-      // reads from far down the straight.
+      // Light beam above the pad, so the pickup reads from far away.
       const beam = new THREE.Sprite(new THREE.SpriteMaterial({
         map: glowTex, transparent: true, opacity: 0.18, depthWrite: false,
         blending: THREE.AdditiveBlending }));

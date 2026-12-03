@@ -1,6 +1,4 @@
-// track.js — Sunset Coast Circuit: control points, Catmull-Rom sampling,
-// point/curvature lookup, nitro-pad placement. Pure math, no Phaser, so the
-// headless tests in tools/ can import it in plain Node.
+// track.js — Sunset Coast Circuit. Pure math, no Phaser.
 export const WORLD_W = 3600;
 export const WORLD_H = 2400;
 export const HALF_WIDTH = 95;
@@ -33,10 +31,8 @@ export const CONTROL_POINTS = [
 
 export const NITRO_PAD_FRACTIONS = [0.1, 0.3, 0.52, 0.7, 0.88];
 export const NITRO_PAD_LATERAL = [-45, 45, -50, 40, 0];
-// Nitro-pad pickup zone (px, ~1 px = 1 m): a car collects the pad when
-// it is within PAD_HALF_LEN along the track and PAD_HALF_WID across it.
-// ONE definition, used by the race logic AND by the 3D pad mesh — the
-// visible system IS the rule: what you see glowing is what you collect.
+// Nitro-pad pickup zone. ONE definition, used by race logic AND the
+// 3D pad mesh — what you see glowing is what you collect.
 export const PAD_HALF_LEN = 34;
 export const PAD_HALF_WID = 60;
 
@@ -58,8 +54,7 @@ function catmullRom(p0, p1, p2, p3, t) {
   return [x, y];
 }
 
-// Sample the closed spline densely, starting at CONTROL_POINTS[1] so that
-// s = 0 is the start/finish line on the main straight.
+// Sample the closed spline; s = 0 is the start/finish line.
 export function buildTrack(samplesPerSegment = 48) {
   const pts = CONTROL_POINTS;
   const n = pts.length;
@@ -147,6 +142,20 @@ export function trackCurvatureAt(track, s) {
 export function idealLineAt(track, s) {
   const c = trackCurvatureAt(track, s);
   return Math.max(-55, Math.min(55, -c * 9000));
+}
+
+// On-road obstacles (2026-12-03): cones and rocks that force dodging.
+// Placed off the ideal line so there is always a clear path around them;
+// clusters block one side and force a wide move to the other.
+export const OBSTACLES = [
+  [0.06, -30, 17, 0], [0.15, 35, 22, 1],
+  [0.24, -50, 17, 0], [0.24, -30, 17, 0],
+  [0.36, 28, 22, 1], [0.45, 20, 17, 0], [0.45, 40, 17, 0],
+  [0.58, -60, 22, 1], [0.64, -30, 17, 0], [0.64, -10, 17, 0], [0.64, 10, 17, 0],
+  [0.78, 32, 22, 1], [0.95, 50, 17, 0], [0.95, 70, 17, 0],
+];
+export function obstacles(track) {
+  return OBSTACLES.map(([f, d, r, k]) => ({ s: f * track.total, d, r, k }));
 }
 
 export function nitroPads(track) {

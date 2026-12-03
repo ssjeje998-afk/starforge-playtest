@@ -1,6 +1,4 @@
-// main.js — SUNSET GP 3D: boot, state machine (title -> countdown -> race ->
-// results), keyboard/mouse input, render loop, speed lines, staging hooks
-// for verification (?shot=hairpin|draft|results, ?auto=1, ?sim=N).
+// main.js — SUNSET GP 3D: boot, state machine, input, render loop.
 import { World, SCALE } from './world.js';
 import { Hud } from './hud.js';
 import { RaceState, TOTAL_LAPS } from './race.js';

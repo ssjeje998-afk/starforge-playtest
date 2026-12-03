@@ -1,7 +1,4 @@
-// car.js — one car's physics on the rail model: distance-along-track (s),
-// lateral offset (d), speed (v). Steering moves the car across the track,
-// braking early pays off in corners, going wide costs speed but never stops
-// the car. Pure math, no Phaser: the headless tests import this in Node.
+// car.js — one car's physics on the rail model (s, d, v). Pure math.
 import { trackPointAt, trackCurvatureAt, cornerSpeedLimit, idealLineAt, HALF_WIDTH, RUNOFF } from './track.js';
 
 export const KMH_PER_PXS = 0.6;

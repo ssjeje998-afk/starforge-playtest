@@ -3,15 +3,14 @@
 // car ahead, rubber-band so the field stays close. Pure math, no Phaser.
 import { cornerSpeedLimit, idealLineAt, trackCurvatureAt, wrapDelta } from './track.js';
 
-// Pace design (2026-12-03, probe-tuned): aiMax is ABOVE the player's on
-// Pro/Legend, so the player wins with nitro/draft craft, not a faster
-// car. chaseBoost/chaseEase: a rival behind drives harder the further
-// back it is (full boost at 3+ s), a rival ahead eases off (full ease at
-// 1.5+ s), so it CAN pass you but holds a small lead.
+// Pace design: aiMax is ABOVE the player's on Pro/Legend, so the player
+// wins with nitro/draft craft, not a faster car. chaseBoost/chaseEase:
+// a rival behind drives harder the further back it is (full boost at
+// 3+ s), a rival ahead eases off (full ease at 1.5+ s).
 export const DIFFICULTY = {
-  rookie: { label: 'Rookie', aiPace: 0.88, aiMax: 380, playerMax: 380, chaseBoost: 0.15, chaseEase: 0.12 },
-  pro: { label: 'Pro', aiPace: 1.02, aiMax: 405, playerMax: 395, chaseBoost: 0.30, chaseEase: 0.07 },
-  legend: { label: 'Legend', aiPace: 1.07, aiMax: 418, playerMax: 410, chaseBoost: 0.35, chaseEase: 0.08 },
+  rookie: { label: 'Rookie', aiPace: 0.80, aiMax: 380, playerMax: 380, chaseBoost: 0.10, chaseEase: 0.12, corner: 1.05, hyst: 1.12, nitroMin: 60 },
+  pro: { label: 'Pro', aiPace: 1.02, aiMax: 405, playerMax: 395, chaseBoost: 0.30, chaseEase: 0.07, corner: 1.5, hyst: 1.5, nitroMin: 1 },
+  legend: { label: 'Legend', aiPace: 1.07, aiMax: 418, playerMax: 410, chaseBoost: 0.35, chaseEase: 0.08, corner: 1.6, hyst: 1.6, nitroMin: 1 },
 };
 
 // Chase-pressure multiplier for one gap (seconds, negative = behind).
@@ -94,7 +93,7 @@ export function aiInput(car, race, dt) {
   }
   const cap = diff.aiMax * car.chaseBoost;
   const limit = cornerSpeedLimit(track, car.s + 150, cap * car.skill);
-  let target = Math.min(cap * car.skill, limit * 1.02);
+  let target = Math.min(cap * car.skill, limit * diff.corner);
   target *= diff.aiPace;
 
   // Mistake roll: once per corner entry (rising edge of |curvature|),
@@ -127,13 +126,11 @@ export function aiInput(car, race, dt) {
   // Only while NOT committed to a pass (avoidSide set).
   const closeAhead = race.carAheadOf(car, 110, 45);
   if (closeAhead && car.avoidSide === 0 && car.v > closeAhead.v) {
-    target = Math.min(target, closeAhead.v * 0.98);
+    target = Math.min(target, closeAhead.v * 0.94);
   }
 
-  // Telegraph: when a car appears ahead in our lane, wobble for a beat,
-  // then commit to one side — overtakes are always readable. The commit
-  // is tied to the car being passed: it lasts until that car is 60 px
-  // BEHIND us, or 4 s expires.
+  // Telegraph: wobble for a beat, then commit to one side. The commit
+  // lasts until the passed car is 60 px BEHIND us, or 4 s expires.
   let avoid = 0;
   // Telegraph range is WIDE (80 px): personal-space repulsion pushes a
   // chasing car ~70 px aside, outside the old 55 px window — the AI
@@ -208,18 +205,26 @@ export function aiInput(car, race, dt) {
 
   let line = Math.max(-80, Math.min(80,
     idealLineAt(track, car.s + 70) + car.lineOffset + avoid + repel));
+  // Obstacles: steer around the nearest one ahead that sits on our line.
+  let obNear = null, obDs = 220;
+  for (const ob of race.obstacles || []) {
+    const ds = wrapDelta(ob.s, car.s, track.total);
+    if (ds > 0 && ds < obDs && Math.abs(ob.d - line) < ob.r + 25) { obNear = ob; obDs = ds; }
+  }
+  if (obNear) line = Math.max(-80, Math.min(80, line + (obNear.d >= line ? -1 : 1) * (obNear.r + 20)));
   // Mid-mistake the car runs wide: the line target leaves the road
   // (HALF_WIDTH 95) for the runoff, past the barrier line.
   if (car.mistakeT > 0) line = car.mistakeSide * 150;
-  const steer = Math.max(-1, Math.min(1, (line - car.d) / 42 + Math.sin(race.time * 0.6 + car.seed * 9) * 0.06));
-  const throttle = car.v < target ? 1 : 0;
-  const brake = car.v > target * 1.12 ? 1 : 0;
+  const cornering = Math.abs(ahead) > 0.0012 && diff.corner > 1.2;
+  const steer = Math.max(-1, Math.min(1, (line - car.d) / (cornering ? 22 : 42) + Math.sin(race.time * 0.6 + car.seed * 9) * 0.06));
+  const throttle = car.v < target * diff.hyst ? 1 : 0;
+  const brake = car.v > target * diff.hyst ? 1 : 0;
   const straightAhead = Math.abs(ahead) < 0.0012;
   // Nitro: spend it once the meter is past 60, not only when it is nearly
   // full — and on a straight you may nitro to close on a car that is still
   // a little way ahead (only a car right in front blocks it).
   const aheadDs = aheadCar ? wrapDelta(aheadCar.s, car.s, track.total) : Infinity;
-  const nitro = car.nitro > 60 && straightAhead && car.v > 300 && aheadDs > 120 && car.mistakeT <= 0;
+  const nitro = car.nitro > diff.nitroMin && straightAhead && car.v > 200 && (aheadDs > 120 || car.avoidSide !== 0) && car.mistakeT <= 0;
   return { throttle, brake, steer, nitro };
 }
 

@@ -133,6 +133,11 @@ export class RaceState {
       if (draft) car.draftTime += dt;
       const prevS = car.s;
       stepCar(car, input, this.track, dt, { baseMax: car.isPlayer ? diff.playerMax : 380, draft });
+      // Drift boost fired this step: surface it as an event for the scene.
+      if (car.driftBoostFired) {
+        car.driftBoostFired = false;
+        this.events.push({ type: 'driftboost', car, time: this.time });
+      }
       // Lap counting: a wrap from the far end back past s = 0.
       if (prevS > this.track.total * 0.75 && car.s < this.track.total * 0.25) {
         if (car.armed) {

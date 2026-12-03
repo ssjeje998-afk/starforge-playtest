@@ -23,6 +23,11 @@ export function createCar(def) {
     drafting: false,
     offTrack: false,
     drift: 0,
+    // Drift boost (KartRider-style): steering hard at speed charges the
+    // meter; a full meter fires a short speed boost automatically.
+    driftCharge: 0,
+    driftBoostT: 0,
+    driftBoostFired: false,
     lap: 0,
     lapStart: 0,
     lapTimes: [],
@@ -71,7 +76,27 @@ export function stepCar(car, input, track, dt, opts) {
     car.nitro = Math.min(100, car.nitro + 6 * dt);
   }
 
-  const accel = (input.throttle * 470 + (car.nitroActive ? 300 : 0)) * grip;
+  // Drift boost: hard steering at speed charges the meter (~1.6 s of
+  // continuous drift); a full meter fires a 1.4 s boost automatically.
+  // The charge decays fast when not drifting, so it rewards holding a
+  // drift through a corner, not wiggling the wheel on a straight.
+  const drifting = Math.abs(input.steer) * Math.max(0, car.v) / baseMax > 0.55 && car.v > 240;
+  if (car.driftBoostT > 0) {
+    car.driftBoostT -= dt;
+    maxSpeed += 90;
+  } else if (drifting) {
+    car.driftCharge += dt / 1.6;
+    if (car.driftCharge >= 1) {
+      car.driftCharge = 0;
+      car.driftBoostT = 1.4;
+      car.driftBoostFired = true;
+      maxSpeed += 90;
+    }
+  } else {
+    car.driftCharge = Math.max(0, car.driftCharge - dt * 0.8);
+  }
+
+  const accel = (input.throttle * 470 + (car.nitroActive ? 300 : 0) + (car.driftBoostT > 0 ? 200 : 0)) * grip;
   car.v += accel * dt;
   if (input.brake > 0) {
     car.v -= 820 * input.brake * dt;

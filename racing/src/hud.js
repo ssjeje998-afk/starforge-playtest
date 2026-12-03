@@ -36,6 +36,9 @@ export class RaceHud {
     this.tutText = s.text(W / 2, H - 34, '', { fontSize: '17px', color: '#ffe9b0', fontFamily: 'Arial, sans-serif' }).setOrigin(0.5).setScrollFactor(0);
     // Toast (centre, under the bar).
     this.toastText = s.text(W / 2, 78, '', { fontSize: '22px', color: '#ffd76a', fontFamily: 'Arial, sans-serif', fontStyle: 'bold', stroke: '#000000', strokeThickness: 4 }).setOrigin(0.5).setScrollFactor(0).setVisible(false);
+    // Draft indicator (centre, just under the top bar): shown while the
+    // player sits in a rival's slipstream.
+    this.draftText = s.text(W / 2, 56, '', { fontSize: '16px', color: '#9fe8ff', fontFamily: 'Arial, sans-serif', fontStyle: 'bold', stroke: '#000000', strokeThickness: 3 }).setOrigin(0.5).setScrollFactor(0).setVisible(false);
     // Countdown (centre).
     this.countText = s.text(W / 2, H / 2 - 40, '', { fontSize: '96px', color: '#ffffff', fontFamily: 'Arial, sans-serif', fontStyle: 'bold', stroke: '#ff7a1a', strokeThickness: 8 }).setOrigin(0.5).setScrollFactor(0);
     this.countDots = [];
@@ -79,6 +82,10 @@ export class RaceHud {
       this.gapText.setText(`${t('gap')} +${gap.seconds.toFixed(1)}s`).setColor(gap.seconds < 1 ? '#ffd76a' : '#7fe7ff');
     }
     this.speedText.setText(`${speedKmh(player)} km/h`);
+    // Draft indicator: only while racing, tucked behind a rival.
+    const drafting = race.phase === 'racing' && player.drafting;
+    this.draftText.setVisible(drafting);
+    if (drafting) this.draftText.setText(`≫ ${t('draft')} ≪`);
     const nw = 110 * Math.max(0, player.nitro) / 100;
     this.nitroFill.width = nw;
     this.nitroFill.setFillStyle(player.nitroActive ? 0xff9d00 : 0x00e5ff, 1);

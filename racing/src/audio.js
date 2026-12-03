@@ -57,9 +57,11 @@ export class SoundEngine {
     }
   }
 
-  setEngine(ratio, throttle) {
+  // pitchBoost > 1 lifts the engine note while nitro / drift boost is
+  // firing, so speed is audible as well as visible.
+  setEngine(ratio, throttle, pitchBoost = 1) {
     if (!this.ctx || !this.engineOsc || this.muted) return;
-    const f = 52 + ratio * 165 + (throttle ? 12 : 0);
+    const f = (52 + ratio * 165 + (throttle ? 12 : 0)) * pitchBoost;
     this.engineOsc.frequency.setTargetAtTime(f, this.ctx.currentTime, 0.06);
     this.engineOsc2.frequency.setTargetAtTime(f * 0.5, this.ctx.currentTime, 0.06);
     this.engineGain.gain.setTargetAtTime(throttle ? 0.05 + ratio * 0.05 : 0.02, this.ctx.currentTime, 0.1);
@@ -157,6 +159,13 @@ export class SoundEngine {
     filter.connect(g);
     g.connect(this.ctx.destination);
     src.start();
+  }
+
+  // Drift-boost sting: nitro whoosh + two rising notes.
+  boost() {
+    this.nitro();
+    this.blip(520, 0.16, 'sawtooth', 0.1);
+    setTimeout(() => this.blip(780, 0.2, 'sawtooth', 0.1), 90);
   }
 
   fanfare() {

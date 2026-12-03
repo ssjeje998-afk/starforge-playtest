@@ -3,17 +3,165 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SUNSET GP — chase the leader</title>
+<title>SUNSET GP — 3D chase the leader</title>
 <link rel="icon" href="data:,">
 <style>
-  html, body { margin: 0; padding: 0; background: #140a2e; height: 100%; overflow: hidden; }
-  #game { width: 100%; height: 100%; }
-  canvas { display: block; margin: 0 auto; }
+  html, body { margin: 0; padding: 0; background: #140a2e; height: 100%; overflow: hidden;
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; color: #fff; }
+  #app { position: fixed; inset: 0; }
+  #gl { position: absolute; inset: 0; }
+  #gl canvas { display: block; }
+  #fx { position: absolute; inset: 0; pointer-events: none; }
+  #vignette { position: absolute; inset: 0; pointer-events: none;
+    background: radial-gradient(ellipse at center, transparent 55%, rgba(20,6,40,.55) 100%); }
+  .hidden { display: none !important; }
+
+  /* ---- HUD ---- */
+  #hud { position: absolute; inset: 0; pointer-events: none; }
+  #topbar { position: absolute; top: 0; left: 0; right: 0; display: flex; justify-content: center;
+    gap: 0; padding: 8px 12px 0; }
+  .tb { background: rgba(12,4,32,.72); border: 1px solid rgba(255,150,60,.35); border-radius: 10px;
+    padding: 6px 14px; margin: 0 5px; text-align: center; min-width: 86px; }
+  .tb .lbl { font-size: 10px; letter-spacing: 2px; color: #ffb36b; }
+  .tb .val { font-size: 22px; font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  .tb .val small { font-size: 12px; font-weight: 600; color: #ffd9a8; }
+  #nitroBarWrap { width: 130px; height: 10px; background: rgba(255,255,255,.15); border-radius: 5px;
+    margin-top: 4px; overflow: hidden; }
+  #nitroBar { height: 100%; width: 100%; background: linear-gradient(90deg,#ff7a1a,#ffd23e); border-radius: 5px; }
+  #tower { position: absolute; top: 74px; left: 12px; background: rgba(12,4,32,.72);
+    border: 1px solid rgba(255,150,60,.35); border-radius: 10px; padding: 8px 10px; font-size: 14px;
+    min-width: 170px; }
+  #tower .trow { display: flex; gap: 6px; padding: 2px 0; font-variant-numeric: tabular-nums; }
+  #tower .trow.me { color: #ffd23e; font-weight: 800; }
+  #tower .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; margin-top: 4px; }
+  #minimap { position: absolute; top: 74px; right: 12px; border-radius: 10px;
+    border: 1px solid rgba(255,150,60,.4); background: rgba(12,4,32,.72); }
+  #driftWrap { position: absolute; left: 50%; bottom: 96px; transform: translateX(-50%);
+    width: 260px; text-align: center; }
+  #driftLabel { font-size: 12px; letter-spacing: 3px; color: #7df9ff; text-shadow: 0 0 8px #00c8ff; }
+  #driftBarWrap { height: 10px; background: rgba(255,255,255,.15); border-radius: 5px; overflow: hidden; margin-top: 3px; }
+  #driftBar { height: 100%; width: 0%; background: linear-gradient(90deg,#00c8ff,#ffd23e); }
+  #draftInd { position: absolute; left: 50%; top: 78px; transform: translateX(-50%);
+    font-size: 18px; font-weight: 800; color: #7df9ff; text-shadow: 0 0 12px #00c8ff; letter-spacing: 2px; }
+  #offTrackInd { position: absolute; left: 50%; top: 108px; transform: translateX(-50%);
+    font-size: 16px; font-weight: 800; color: #ff5d5d; letter-spacing: 2px; }
+  #toast { position: absolute; left: 50%; top: 34%; transform: translate(-50%,-50%);
+    font-size: 44px; font-weight: 900; color: #ffd23e; text-shadow: 0 0 18px rgba(255,122,26,.9), 0 2px 0 #7a2d00;
+    letter-spacing: 2px; text-align: center; opacity: 0; transition: opacity .15s; white-space: nowrap; }
+  #countdown { position: absolute; left: 50%; top: 38%; transform: translate(-50%,-50%);
+    font-size: 120px; font-weight: 900; color: #fff; text-shadow: 0 0 30px rgba(255,122,26,.95), 0 4px 0 rgba(0,0,0,.4); }
+  #tutbar { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%);
+    background: rgba(12,4,32,.78); border: 1px solid rgba(255,150,60,.4); border-radius: 10px;
+    padding: 8px 18px; font-size: 15px; color: #ffe1b8; white-space: nowrap; }
+  #goFlash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
+
+  /* ---- Overlays (title / results / pause) ---- */
+  .overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    background: linear-gradient(180deg, rgba(20,6,40,.42) 0%, rgba(20,6,40,.66) 100%); pointer-events: auto; }
+  .panel { background: rgba(14,5,36,.88); border: 1px solid rgba(255,150,60,.5); border-radius: 16px;
+    padding: 26px 34px; max-width: 860px; max-height: 92vh; overflow-y: auto; text-align: center;
+    box-shadow: 0 12px 60px rgba(0,0,0,.6); }
+  .panel h1 { margin: 0; font-size: 56px; letter-spacing: 4px; font-weight: 900;
+    background: linear-gradient(180deg,#ffe9a8,#ff7a1a 65%,#ff3d68); -webkit-background-clip: text;
+    background-clip: text; color: transparent; line-height: 1; }
+  .panel h1 .n3d { font-size: 26px; vertical-align: super; letter-spacing: 2px; }
+  .tagline { color: #ffd9a8; margin: 10px 0 4px; font-size: 17px; }
+  .contentline { color: #b9a8e8; font-size: 13px; letter-spacing: 1px; margin-bottom: 16px; }
+  .btn { pointer-events: auto; cursor: pointer; border: none; border-radius: 12px; font-weight: 800;
+    font-size: 20px; letter-spacing: 2px; color: #2a0e00; padding: 14px 44px;
+    background: linear-gradient(180deg,#ffd23e,#ff7a1a); box-shadow: 0 4px 0 #a83c00, 0 8px 24px rgba(255,122,26,.5); }
+  .btn:hover { filter: brightness(1.08); }
+  .btn:active { transform: translateY(2px); box-shadow: 0 2px 0 #a83c00; }
+  .btn.ghost { background: rgba(255,255,255,.12); color: #ffe1b8; box-shadow: none; border: 1px solid rgba(255,210,62,.5);
+    font-size: 15px; padding: 10px 22px; }
+  .diffrow { display: flex; gap: 10px; justify-content: center; margin: 14px 0 6px; }
+  .diffbtn { pointer-events: auto; cursor: pointer; border-radius: 10px; padding: 9px 20px; font-size: 15px;
+    font-weight: 700; color: #ffe1b8; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.25); }
+  .diffbtn.sel { background: rgba(255,122,26,.35); border-color: #ffd23e; color: #ffd23e; }
+  .cols { display: flex; gap: 26px; justify-content: center; text-align: left; margin-top: 16px; }
+  .cols h3 { margin: 0 0 6px; font-size: 13px; letter-spacing: 2px; color: #ffb36b; }
+  .cols .row { font-size: 14px; padding: 2px 0; color: #efe6ff; }
+  .cols .row .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; margin-right: 6px; }
+  .cols .row .unlocked { color: #ffd23e; }
+  .howto { margin-top: 16px; font-size: 13px; color: #b9a8e8; }
+  .langbtn { position: absolute; top: 14px; right: 14px; pointer-events: auto; cursor: pointer;
+    background: rgba(255,255,255,.1); border: 1px solid rgba(255,255,255,.3); color: #fff;
+    border-radius: 8px; padding: 6px 12px; font-size: 14px; }
+  table.res { margin: 14px auto 6px; border-collapse: collapse; font-size: 16px; }
+  table.res td, table.res th { padding: 5px 16px; border-bottom: 1px solid rgba(255,255,255,.12); text-align: left; }
+  table.res tr.me td { color: #ffd23e; font-weight: 800; }
+  .bigstat { font-size: 20px; margin: 4px 0; }
+  .bigstat b { color: #ffd23e; }
+  .hook { color: #ffe1b8; font-size: 17px; margin: 8px 0 16px; }
 </style>
 </head>
 <body>
-<div id="game"></div>
-<script src="vendor/phaser.min.js"></script>
+<div id="app">
+  <div id="gl"></div>
+  <canvas id="fx" width="1280" height="720"></canvas>
+  <div id="vignette"></div>
+  <div id="goFlash"></div>
+
+  <div id="hud" class="hidden">
+    <div id="topbar">
+      <div class="tb"><div class="lbl" id="lblLap">LAP</div><div class="val" id="hudLap">1<small>/3</small></div></div>
+      <div class="tb"><div class="lbl" id="lblPos">POS</div><div class="val" id="hudPos">5<small>/5</small></div></div>
+      <div class="tb"><div class="lbl" id="lblGap">GAP</div><div class="val" id="hudGap">+0.0<small>s</small></div></div>
+      <div class="tb"><div class="lbl" id="lblSpeed">SPEED</div><div class="val" id="hudSpeed">0<small> km/h</small></div></div>
+      <div class="tb"><div class="lbl" id="lblNitro">NITRO</div><div id="nitroBarWrap"><div id="nitroBar"></div></div></div>
+    </div>
+    <div id="tower"></div>
+    <canvas id="minimap" width="240" height="160"></canvas>
+    <div id="draftInd" class="hidden">&#8811; SLIPSTREAM! &#8810;</div>
+    <div id="offTrackInd" class="hidden">OFF TRACK</div>
+    <div id="driftWrap" class="hidden"><div id="driftLabel">DRIFT BOOST</div><div id="driftBarWrap"><div id="driftBar"></div></div></div>
+    <div id="toast"></div>
+    <div id="countdown" class="hidden"></div>
+    <div id="tutbar" class="hidden"></div>
+  </div>
+
+  <div id="title" class="overlay">
+    <button class="langbtn" id="langBtn">&#127760; EN</button>
+    <div class="panel">
+      <h1>SUNSET GP <span class="n3d">3D</span></h1>
+      <div class="tagline" id="tagline">Chase the leader — every 0.1s of gap is a car length.</div>
+      <div class="contentline" id="contentLine">1 circuit &middot; 5 cars &middot; 3 difficulties &middot; 8 achievements &middot; 9 languages</div>
+      <button class="btn" id="startBtn">START RACE</button>
+      <div class="diffrow" id="diffRow">
+        <button class="diffbtn" data-diff="rookie">Rookie</button>
+        <button class="diffbtn sel" data-diff="pro">Pro</button>
+        <button class="diffbtn" data-diff="legend">Legend</button>
+      </div>
+      <div class="cols">
+        <div><h3 id="rosterTitle">RIVAL ROSTER</h3><div id="roster"></div></div>
+        <div><h3 id="achTitle">ACHIEVEMENTS</h3><div id="achList"></div><div id="bestList" style="margin-top:10px"></div></div>
+      </div>
+      <div class="howto" id="howto">Arrows / WASD drive &middot; SPACE nitro &middot; C camera &middot; P pause &middot; M mute &middot; R restart</div>
+    </div>
+  </div>
+
+  <div id="results" class="overlay hidden">
+    <div class="panel">
+      <h1 style="font-size:40px" id="resTitle">RACE RESULTS</h1>
+      <div class="hook" id="resHook"></div>
+      <div class="bigstat" id="resStats"></div>
+      <table class="res" id="resTable"></table>
+      <div id="resAch" style="color:#ffd23e;font-size:15px;margin:6px 0 14px"></div>
+      <button class="btn" id="againBtn">RACE AGAIN</button>
+      <button class="btn ghost" id="titleBtn">TITLE</button>
+    </div>
+  </div>
+
+  <div id="pause" class="overlay hidden">
+    <div class="panel">
+      <h1 style="font-size:40px" id="pauseTitle">PAUSED</h1>
+      <p style="color:#ffe1b8" id="pauseHint">P to resume &middot; R to restart</p>
+      <button class="btn" id="resumeBtn">Resume</button>
+      <button class="btn ghost" id="restartBtn">Restart</button>
+    </div>
+  </div>
+</div>
+<script type="importmap">{"imports": {"three": "./vendor/three.module.min.js"}}</script>
 <script type="module" src="src/main.js"></script>
 </body>
 </html>

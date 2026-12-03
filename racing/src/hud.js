@@ -1,154 +1,233 @@
-// hud.js — everything pinned to the screen during a race: the top bar with
-// LAP / POS / GAP / SPEED / NITRO (the gap to the car ahead is the core
-// number), the minimap, the position tower, tutorial steps, toasts and the
-// countdown lights. All objects use scrollFactor 0 so they stay put while
-// the camera follows the car.
-import { t } from './i18n.js';
-import { speedKmh } from './car.js';
-import { TOTAL_LAPS } from './race.js';
-import { formatTime } from './achievements.js';
-
-const W = 1280;
-const H = 720;
-
-export class RaceHud {
-  constructor(scene, race) {
-    this.scene = scene;
-    this.race = race;
-    const s = scene.add;
-    // Top bar.
-    this.bar = s.rectangle(W / 2, 26, 980, 44, 0x140a2e, 0.82).setScrollFactor(0).setStrokeStyle(2, 0xff7a1a, 0.9);
-    this.lapText = s.text(330, 26, '', { fontSize: '20px', color: '#ffffff', fontFamily: 'Arial, sans-serif', fontStyle: 'bold' }).setOrigin(0.5).setScrollFactor(0);
-    this.posText = s.text(480, 26, '', { fontSize: '20px', color: '#ffd76a', fontFamily: 'Arial, sans-serif', fontStyle: 'bold' }).setOrigin(0.5).setScrollFactor(0);
-    this.gapText = s.text(640, 26, '', { fontSize: '22px', color: '#7fe7ff', fontFamily: 'Arial, sans-serif', fontStyle: 'bold' }).setOrigin(0.5).setScrollFactor(0);
-    this.speedText = s.text(810, 26, '', { fontSize: '20px', color: '#ffffff', fontFamily: 'Arial, sans-serif', fontStyle: 'bold' }).setOrigin(0.5).setScrollFactor(0);
-    this.nitroLabel = s.text(950, 14, 'NITRO', { fontSize: '11px', color: '#7fe7ff', fontFamily: 'Arial, sans-serif' }).setOrigin(0.5, 0).setScrollFactor(0);
-    this.nitroBg = s.rectangle(950, 36, 110, 10, 0x222233, 0.9).setScrollFactor(0);
-    this.nitroFill = s.rectangle(895, 36, 110, 10, 0x00e5ff, 1).setOrigin(0, 0.5).setScrollFactor(0);
-    // Position tower (left).
-    this.tower = s.text(14, 70, '', { fontSize: '15px', color: '#ffffff', fontFamily: 'Arial, sans-serif', backgroundColor: 'rgba(20,10,46,0.7)', padding: { x: 8, y: 6 }, lineSpacing: 4 }).setScrollFactor(0);
-    // Minimap (top right, below the top bar): the whole circuit as a
-    // corner map — track outline + live car dots (player highlighted).
-    this.mapBg = s.rectangle(W - 130, 140, 240, 160, 0x140a2e, 0.75).setScrollFactor(0).setStrokeStyle(1, 0xffffff, 0.35);
-    this.mapGfx = s.graphics().setScrollFactor(0);
-    // Tutorial banner (bottom centre).
-    this.tutBg = s.rectangle(W / 2, H - 34, 640, 34, 0x140a2e, 0.85).setScrollFactor(0);
-    this.tutText = s.text(W / 2, H - 34, '', { fontSize: '17px', color: '#ffe9b0', fontFamily: 'Arial, sans-serif' }).setOrigin(0.5).setScrollFactor(0);
-    // Toast (centre, under the bar).
-    this.toastText = s.text(W / 2, 78, '', { fontSize: '22px', color: '#ffd76a', fontFamily: 'Arial, sans-serif', fontStyle: 'bold', stroke: '#000000', strokeThickness: 4 }).setOrigin(0.5).setScrollFactor(0).setVisible(false);
-    // Draft indicator (centre, just under the top bar): shown while the
-    // player sits in a rival's slipstream.
-    this.draftText = s.text(W / 2, 56, '', { fontSize: '16px', color: '#9fe8ff', fontFamily: 'Arial, sans-serif', fontStyle: 'bold', stroke: '#000000', strokeThickness: 3 }).setOrigin(0.5).setScrollFactor(0).setVisible(false);
-    // Countdown (centre).
-    this.countText = s.text(W / 2, H / 2 - 40, '', { fontSize: '96px', color: '#ffffff', fontFamily: 'Arial, sans-serif', fontStyle: 'bold', stroke: '#ff7a1a', strokeThickness: 8 }).setOrigin(0.5).setScrollFactor(0);
-    this.countDots = [];
-    for (let i = 0; i < 3; i++) {
-      const dot = s.circle(W / 2 - 60 + i * 60, H / 2 + 60, 22, 0x881111, 1).setScrollFactor(0).setStrokeStyle(3, 0xffffff, 0.8);
-      this.countDots.push(dot);
-    }
-    this.toastUntil = 0;
-    this.tutStep = 0;
-    this.tutUntil = 0;
-  }
-
-  showToast(text, seconds = 2) {
-    this.toastText.setText(text).setVisible(true);
-    this.toastUntil = this.scene.time.now + seconds * 1000;
-  }
-
-  showTutorial(step) {
-    this.tutStep = step;
-    this.tutText.setText(t(`tut${step}`));
-    this.tutUntil = this.scene.time.now + 5000;
-  }
-
-  update(time) {
-    const race = this.race;
-    const player = race.player;
-    if (this.toastUntil && time > this.toastUntil) this.toastText.setVisible(false);
-    if (this.tutUntil && time > this.tutUntil) {
-      if (this.tutStep < 3) this.showTutorial(this.tutStep + 1);
-      else { this.tutText.setText(''); this.tutBg.setVisible(false); this.tutUntil = 0; }
-    }
-    const lap = Math.min(TOTAL_LAPS, Math.max(1, player.lap + (player.armed ? 1 : 0)));
-    this.lapText.setText(`${t('lap')} ${lap}/${TOTAL_LAPS}`);
-    const { order, pos } = race.positions();
-    const p = pos.get(player);
-    this.posText.setText(`${t('pos')} ${p}/5`);
-    const gap = race.gapToAhead(player);
-    if (gap.leading) {
-      this.gapText.setText(`${t('lead')} +${gap.seconds.toFixed(1)}s`).setColor('#8dff9e');
-    } else {
-      this.gapText.setText(`${t('gap')} +${gap.seconds.toFixed(1)}s`).setColor(gap.seconds < 1 ? '#ffd76a' : '#7fe7ff');
-    }
-    this.speedText.setText(`${speedKmh(player)} km/h`);
-    // Draft indicator: only while racing, tucked behind a rival.
-    const drafting = race.phase === 'racing' && player.drafting;
-    this.draftText.setVisible(drafting);
-    if (drafting) this.draftText.setText(`≫ ${t('draft')} ≪`);
-    const nw = 110 * Math.max(0, player.nitro) / 100;
-    this.nitroFill.width = nw;
-    this.nitroFill.setFillStyle(player.nitroActive ? 0xff9d00 : 0x00e5ff, 1);
-    const towerLines = order.map((c, i) => {
-      const mark = c.isPlayer ? '▶ ' : '   ';
-      const gapTxt = i === 0 ? '—' : `+${((order[0].progress - c.progress) / Math.max(140, c.v)).toFixed(1)}s`;
-      return `${mark}${i + 1}. ${c.name}  ${gapTxt}`;
-    });
-    this.tower.setText(towerLines.join('\n'));
-    this.drawMinimap(order);
-    // Countdown lights + number.
-    if (race.phase === 'countdown') {
-      const left = Math.max(0, race.countdown);
-      const num = Math.ceil(left - 0.2);
-      this.countText.setText(num > 0 ? String(num) : t('go'));
-      this.countDots.forEach((d, i) => d.setFillStyle(i < 3 - num ? 0xff2222 : 0x881111, 1));
-    } else {
-      this.countText.setText('');
-      this.countDots.forEach((d) => d.setVisible(false));
-    }
-  }
-
-  drawMinimap(order) {
-    const g = this.mapGfx;
-    g.clear();
-    const track = this.race.track;
-    const minX = 300, maxX = 3300, minY = 300, maxY = 2000;
-    // Map rect: x 1030-1270, y 60-220 (240x160 box centred at W-130, 140).
-    const ox = W - 250, oy = 60;
-    const sx = 220 / (maxX - minX), sy = 140 / (maxY - minY);
-    const px = (x) => ox + 10 + (x - minX) * sx;
-    const py = (y) => oy + 10 + (y - minY) * sy;
-    g.lineStyle(5, 0x3a3f4a, 1);
-    g.beginPath();
-    for (let i = 0; i < track.count; i += 8) {
-      const x = px(track.xs[i]), y = py(track.ys[i]);
-      if (i === 0) g.moveTo(x, y);
-      else g.lineTo(x, y);
-    }
-    g.closePath();
-    g.strokePath();
-    for (const c of order) {
-      g.fillStyle(c.isPlayer ? 0xff7a1a : c.color, 1);
-      g.fillCircle(px(c.x), py(c.y), c.isPlayer ? 5 : 4);
-    }
-  }
-
-  showPause(paused) {
-    if (paused) {
-      this.toastText.setText(`${t('paused')} — ${t('resume')}: P`).setVisible(true);
-      this.toastUntil = 0;
-    } else {
-      this.toastText.setVisible(false);
-    }
-  }
-
-  destroy() {
-    // Phaser destroys children with the scene; nothing to do.
-  }
-}
+// hud.js — DOM HUD for the 3D game: top bar, position tower, corner minimap,
+// toasts, countdown, tutorial bar, title/results panels. No WebGL here.
+import { buildTrack } from './track.js';
+import { formatTime, ACHIEVEMENTS, loadUnlocked, loadBest } from './achievements.js';
+import { t, LANGUAGES, getLang } from './i18n.js';
+import { TOTAL_LAPS, RIVALS } from './race.js';
 
 export function formatGap(seconds) {
-  return `+${seconds.toFixed(1)}s`;
+  if (!isFinite(seconds)) return '--';
+  return (seconds >= 0 ? '+' : '-') + Math.abs(seconds).toFixed(1);
 }
 
-export { formatTime };
+const $ = (id) => document.getElementById(id);
+
+export class Hud {
+  constructor() {
+    this.track = buildTrack();
+    this.mm = $('minimap');
+    this.mmCtx = this.mm.getContext('2d');
+    // Normalised track outline for the minimap.
+    const xs = this.track.xs, ys = this.track.ys;
+    this.mmMinX = Math.min(...xs); this.mmMaxX = Math.max(...xs);
+    this.mmMinY = Math.min(...ys); this.mmMaxY = Math.max(...ys);
+    this.toastTimer = null;
+    this.countShown = null;
+    this.lastPos = null;
+  }
+
+  showRace() {
+    $('hud').classList.remove('hidden');
+    $('title').classList.add('hidden');
+    $('results').classList.add('hidden');
+    $('pause').classList.add('hidden');
+  }
+
+  showTitle() {
+    $('hud').classList.add('hidden');
+    $('title').classList.remove('hidden');
+    $('results').classList.add('hidden');
+    $('pause').classList.add('hidden');
+    this.renderTitle();
+  }
+
+  showResults(race, freshAchievements) {
+    $('results').classList.remove('hidden');
+    const r = race.results;
+    $('resTitle').textContent = t('results');
+    const hook = r.position === 1
+      ? t('youWon')
+      : t('youWere', { gap: r.gapToFirst.toFixed(1) });
+    $('resHook').textContent = hook;
+    $('resStats').innerHTML =
+      `${t('totalTime')}: <b>${formatTime(r.totalTime)}</b> &nbsp;·&nbsp; ` +
+      `${t('bestLap')}: <b>${formatTime(r.bestLap)}</b> &nbsp;·&nbsp; ` +
+      `${t('fastestLap')}: <b>${formatTime(r.fastestLap)}</b> (${r.fastestLapBy})`;
+    const rows = r.order.map((c, i) => {
+      const gap = i === 0 ? '' : `+${c.gap.toFixed(1)}s`;
+      const time = c.finished && c.finishTime ? formatTime(c.finishTime) : gap;
+      const best = c.bestLap ? formatTime(c.bestLap) : '--';
+      return `<tr class="${c.name === 'You' ? 'me' : ''}"><td>${i + 1}</td>` +
+        `<td><span class="dot" style="background:#${c.color.toString(16).padStart(6, '0')}"></span>${c.name}</td>` +
+        `<td>${time}</td><td>${best}</td></tr>`;
+    }).join('');
+    $('resTable').innerHTML =
+      `<tr><th>#</th><th>${t('roster')}</th><th>${t('totalTime')}</th><th>${t('bestLap')}</th></tr>${rows}`;
+    $('resAch').textContent = freshAchievements.length
+      ? freshAchievements.map((id) => {
+        const a = ACHIEVEMENTS.find((x) => x.id === id);
+        return a ? `🏆 ${a.name}` : '';
+      }).join('  ·  ')
+      : '';
+    $('againBtn').textContent = t('raceAgain');
+    $('titleBtn').textContent = t('toTitle');
+  }
+
+  showPause(on) {
+    $('pause').classList.toggle('hidden', !on);
+  }
+
+  renderTitle() {
+    $('tagline').textContent = t('tagline');
+    $('contentLine').textContent = t('contentLine');
+    $('startBtn').textContent = t('start');
+    $('howto').textContent = t('howTo') + ' · C camera';
+    $('rosterTitle').textContent = t('roster');
+    $('achTitle').textContent = t('achievements');
+    $('langBtn').textContent = `🌐 ${getLang()}`;
+    const diffNames = { rookie: t('rookie'), pro: t('pro'), legend: t('legend') };
+    document.querySelectorAll('#diffRow .diffbtn').forEach((b) => {
+      b.textContent = diffNames[b.dataset.diff];
+    });
+    const roster = [
+      { name: 'You', color: 0xff7a1a, style: 'Sunset Orange' },
+      ...RIVALS,
+    ];
+    $('roster').innerHTML = roster.map((r) =>
+      `<div class="row"><span class="dot" style="background:#${r.color.toString(16).padStart(6, '0')}"></span>` +
+      `<b>${r.name}</b> — ${r.style}</div>`).join('');
+    const unlocked = loadUnlocked();
+    $('achList').innerHTML = ACHIEVEMENTS.map((a) =>
+      `<div class="row">${unlocked.has(a.id) ? '<span class="unlocked">★</span>' : '☆'} ${a.name} — ${a.desc}</div>`).join('');
+    const best = loadBest();
+    $('bestList').innerHTML = Object.keys(best).length
+      ? `<h3>${t('best')}</h3>` + Object.entries(best).map(([d, b]) =>
+        `<div class="row">${d}: ${formatTime(b.total)} (${t('bestLap')} ${formatTime(b.lap)})</div>`).join('')
+      : '';
+    $('pauseTitle').textContent = t('paused');
+    $('resumeBtn').textContent = t('resume');
+    $('restartBtn').textContent = t('restart');
+  }
+
+  update(race, dt) {
+    const p = race.player;
+    const { order, pos } = race.positions();
+    const myPos = pos.get(p);
+    $('hudLap').innerHTML = `${Math.min(p.lap + 1, TOTAL_LAPS)}<small>/${TOTAL_LAPS}</small>`;
+    $('hudPos').innerHTML = `${myPos}<small>/5</small>`;
+    const gap = race.gapToAhead(p);
+    $('hudGap').innerHTML = gap.leading
+      ? `LEAD ${formatGap(gap.seconds)}<small>s</small>`
+      : `${formatGap(gap.seconds)}<small>s</small>`;
+    $('hudSpeed').innerHTML = `${Math.max(0, Math.round(Math.abs(p.v) * 0.6))}<small> km/h</small>`;
+    $('nitroBar').style.width = `${p.nitro.toFixed(0)}%`;
+    // Position tower.
+    $('tower').innerHTML = order.map((c, i) => {
+      const gapTo = i === 0 ? '' : ` +${((order[0].progress - c.progress) / Math.max(140, c.v)).toFixed(1)}s`;
+      return `<div class="trow${c === p ? ' me' : ''}"><span>${i + 1}</span>` +
+        `<span class="dot" style="background:#${c.color.toString(16).padStart(6, '0')}"></span>` +
+        `<span>${c.name.split(' ')[0]}</span><span>${gapTo}</span></div>`;
+    }).join('');
+    // Drift meter.
+    const driftOn = p.driftCharge > 0.02 || p.driftBoostT > 0;
+    $('driftWrap').classList.toggle('hidden', !driftOn);
+    if (driftOn) {
+      $('driftBar').style.width = `${(p.driftBoostT > 0 ? 100 : p.driftCharge * 100).toFixed(0)}%`;
+      $('driftLabel').textContent = p.driftBoostT > 0 ? t('driftBoost') : 'DRIFT BOOST';
+    }
+    // Slipstream + off-track indicators.
+    $('draftInd').classList.toggle('hidden', !p.drafting);
+    $('draftInd').textContent = `≫ ${t('draft')} ≪`;
+    $('offTrackInd').classList.toggle('hidden', !p.offTrack);
+    $('offTrackInd').textContent = t('offTrack');
+    // Overtake / passed toasts from position changes.
+    if (this.lastPos !== null && myPos !== this.lastPos && race.phase === 'racing') {
+      if (myPos < this.lastPos) this.toast(`${t('overtake')} P${myPos}`, '#ffd23e');
+      else this.toast(`${t('passed')} P${myPos}`, '#c9b8ff');
+    }
+    this.lastPos = myPos;
+    this.drawMinimap(race);
+  }
+
+  drawMinimap(race) {
+    const ctx = this.mmCtx;
+    const W = 240, H = 160;
+    ctx.clearRect(0, 0, W, H);
+    const px = (x) => 12 + ((x - this.mmMinX) / (this.mmMaxX - this.mmMinX)) * (W - 24);
+    const py = (y) => 12 + ((y - this.mmMinY) / (this.mmMaxY - this.mmMinY)) * (H - 24);
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+    ctx.lineWidth = 5;
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    this.track.xs.forEach((x, i) => {
+      if (i === 0) ctx.moveTo(px(x), py(this.track.ys[i]));
+      else ctx.lineTo(px(x), py(this.track.ys[i]));
+    });
+    ctx.closePath();
+    ctx.stroke();
+    ctx.strokeStyle = '#ff7a1a';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    for (const car of race.cars) {
+      ctx.fillStyle = `#${car.color.toString(16).padStart(6, '0')}`;
+      ctx.beginPath();
+      ctx.arc(px(car.x), py(car.y), car.isPlayer ? 5 : 3.5, 0, Math.PI * 2);
+      ctx.fill();
+      if (car.isPlayer) {
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+    }
+  }
+
+  toast(text, color = '#ffd23e', ms = 1400) {
+    const el = $('toast');
+    el.textContent = text;
+    el.style.color = color;
+    el.style.opacity = '1';
+    clearTimeout(this.toastTimer);
+    this.toastTimer = setTimeout(() => { el.style.opacity = '0'; }, ms);
+  }
+
+  setCountdown(value) {
+    const el = $('countdown');
+    if (value === null) {
+      el.classList.add('hidden');
+      this.countShown = null;
+      return;
+    }
+    el.classList.remove('hidden');
+    if (value !== this.countShown) {
+      el.textContent = value;
+      this.countShown = value;
+    }
+  }
+
+  flashGo() {
+    const el = $('goFlash');
+    el.style.transition = 'none';
+    el.style.opacity = '0.85';
+    requestAnimationFrame(() => {
+      el.style.transition = 'opacity 0.45s';
+      el.style.opacity = '0';
+    });
+  }
+
+  setTutorial(text) {
+    const el = $('tutbar');
+    if (!text) { el.classList.add('hidden'); return; }
+    el.classList.remove('hidden');
+    el.textContent = text;
+  }
+
+  setLabels() {
+    $('lblLap').textContent = t('lap');
+    $('lblPos').textContent = t('pos');
+    $('lblGap').textContent = t('gap');
+    $('lblSpeed').textContent = t('speed');
+    $('lblNitro').textContent = t('nitro');
+  }
+}
+
+export { LANGUAGES };

@@ -3,9 +3,24 @@
 // tests run whole races through this in Node.
 import { stepCar, resolveContact, createCar } from './car.js';
 import { aiInput, isDrafting, DIFFICULTY } from './ai.js';
-import { nitroPads, wrapDelta } from './track.js';
+import { nitroPads, wrapDelta, trackCurvatureAt } from './track.js';
 
 export const TOTAL_LAPS = 3;
+
+// The fix tip for the results screen: a pure function of the run's
+// telemetry, so the headless tests can check every branch. Priority is the
+// biggest concrete loss: hairpin > off-track > contacts > draft > consistency.
+export function pickTip(s) {
+  if (s.hairpinLoss > 0.3) return { key: 'tipHairpin', params: { s: s.hairpinLoss.toFixed(1) } };
+  if (s.offTrackTime > 2) return { key: 'tipOffTrack', params: { s: s.offTrackTime.toFixed(1) } };
+  if (s.contacts >= 3) return { key: 'tipContact', params: { n: s.contacts } };
+  if (s.draftTime < 2 && s.gapToFirst > 0.5) return { key: 'tipDraft', params: {} };
+  if (s.lapTimes.length >= 2) {
+    const spread = Math.max(...s.lapTimes) - Math.min(...s.lapTimes);
+    if (spread > 1.5) return { key: 'tipConsistent', params: { s: spread.toFixed(1) } };
+  }
+  return { key: 'tipDefault', params: {} };
+}
 
 export const RIVALS = [
   { name: 'Mara Voss', color: 0x18b8a6, dark: 0x0e6b60, style: 'Smooth', skill: 0.97, lineOffset: -18, seed: 2 },
@@ -24,10 +39,21 @@ export class RaceState {
     this.events = [];
     this.cars = [];
     this.pads = nitroPads(track);
+    // Pairs currently touching: a bump counts once, on first touch — a
+    // sustained rub is 1 bump, not one per substep.
+    this._touching = new Set();
     this.player = null;
     this.results = null;
     this.fastestLap = null;
     this.fastestLapBy = null;
+    // Hairpin = the tightest corner on the circuit (max |curvature|): the
+    // fix-tip telemetry compares every car's time through this zone.
+    let hairS = 0, hairC = 0;
+    for (let s = 0; s < track.total; s += 40) {
+      const c = Math.abs(trackCurvatureAt(track, s));
+      if (c > hairC) { hairC = c; hairS = s; }
+    }
+    this.hairpinS = hairS;
 
     const grid = [
       { d: -45, s: 0 },
@@ -111,6 +137,27 @@ export class RaceState {
     return { seconds: ds / Math.max(140, car.v), leading: false };
   }
 
+  // Gap in seconds to the car directly behind (the nearest threat).
+  // seconds is null when nobody is behind (last place).
+  gapToBehind(car) {
+    const { order, pos } = this.positions();
+    const p = pos.get(car);
+    const behind = order[p]; // 0-based: order[p] sits one place behind
+    if (!behind) return { seconds: null, behind: null };
+    const ds = Math.max(0, car.progress - behind.progress);
+    return { seconds: ds / Math.max(140, behind.v), behind };
+  }
+
+  // Distance (px, ~1 px = 1 m) to the next nitro pad ahead of the car.
+  nextPadDs(car) {
+    let best = null;
+    for (const pad of this.pads) {
+      const ds = wrapDelta(pad.s, car.s, this.track.total);
+      if (ds > 0 && (best === null || ds < best)) best = ds;
+    }
+    return best;
+  }
+
   update(dt, playerInput) {
     this.time += dt;
     if (this.phase === 'countdown') {
@@ -133,6 +180,15 @@ export class RaceState {
       if (draft) car.draftTime += dt;
       const prevS = car.s;
       stepCar(car, input, this.track, dt, { baseMax: car.isPlayer ? diff.playerMax : 380, draft });
+      // Fix-tip telemetry (bookkeeping only): hairpin-zone crossings and
+      // time spent off the road. Never touches the physics above.
+      const inZone = Math.abs(wrapDelta(car.s, this.hairpinS, this.track.total)) < 250;
+      if (inZone && car.zoneEnter === null) car.zoneEnter = this.time;
+      else if (!inZone && car.zoneEnter !== null) {
+        car.zoneTimes.push(this.time - car.zoneEnter);
+        car.zoneEnter = null;
+      }
+      if (car.offTrack) car.offTrackTime += dt;
       // Drift boost fired this step: surface it as an event for the scene.
       if (car.driftBoostFired) {
         car.driftBoostFired = false;
@@ -165,11 +221,19 @@ export class RaceState {
       }
       car.progress = car.lap * this.track.total + car.s;
     }
-    // Contacts: bump only.
+    // Contacts: bump only, counted once per distinct bump (first touch).
     for (let i = 0; i < this.cars.length; i++) {
       for (let j = i + 1; j < this.cars.length; j++) {
+        const key = i + ',' + j;
         if (resolveContact(this.cars[i], this.cars[j])) {
-          this.events.push({ type: 'contact', a: this.cars[i], b: this.cars[j], time: this.time });
+          if (!this._touching.has(key)) {
+            this._touching.add(key);
+            this.cars[i].contacts++;
+            this.cars[j].contacts++;
+            this.events.push({ type: 'contact', a: this.cars[i], b: this.cars[j], time: this.time });
+          }
+        } else {
+          this._touching.delete(key);
         }
       }
     }
@@ -199,6 +263,26 @@ export class RaceState {
         fastestLap: this.fastestLap,
         fastestLapBy: this.fastestLapBy,
         gapToFirst,
+        tipStats: {
+          hairpinLoss: (() => {
+            const zoneBest = (c) => (c.zoneTimes.length ? Math.min(...c.zoneTimes) : null);
+            const playerZone = zoneBest(this.player);
+            let bestZone = null;
+            for (const c of this.cars) {
+              const z = zoneBest(c);
+              if (z !== null && (bestZone === null || z < bestZone)) bestZone = z;
+            }
+            return (playerZone !== null && bestZone !== null)
+              ? Math.max(0, playerZone - bestZone) : 0;
+          })(),
+          offTrackTime: this.player.offTrackTime || 0,
+          contacts: this.player.contacts,
+          draftTime: this.player.draftTime,
+          padsHit: this.player.padsHit,
+          lapTimes: [...this.player.lapTimes],
+          bestLap: this.player.bestLap,
+          gapToFirst,
+        },
         order: order.map((c) => ({
           name: c.name,
           color: c.color,

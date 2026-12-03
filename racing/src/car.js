@@ -47,7 +47,22 @@ export function createCar(def) {
     draftTime: 0,
     contacts: 0,
     lastLapAt: 0,
+    // Fix-tip telemetry (bookkeeping only, no physics): time spent off the
+    // road, and time spent inside the hairpin zone per crossing.
+    offTrackTime: 0,
+    zoneEnter: null,
+    zoneTimes: [],
   };
+}
+
+// Drift multiplier tier (top-bar value, visible before the player acts):
+// charge < 1/3 -> x1, < 2/3 -> x2, full or boosting -> x3.
+export function driftTier(charge, boostT) {
+  if (boostT > 0) return 3;
+  if (charge >= 0.66) return 3;
+  if (charge >= 0.33) return 2;
+  if (charge > 0.02) return 1;
+  return 0;
 }
 
 // input: { throttle 0..1, brake 0..1, steer -1..1, nitro bool }
@@ -159,8 +174,8 @@ export function resolveContact(a, b) {
   const avg = (a.v + b.v) / 2;
   a.v = avg + (a.v - avg) * 0.6;
   b.v = avg + (b.v - avg) * 0.6;
-  a.contacts++;
-  b.contacts++;
+  // No counter here: race.js counts distinct bumps (first touch only), so
+  // a sustained rub is 1 bump, not 30 (one per substep).
   return true;
 }
 

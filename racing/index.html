@@ -66,7 +66,22 @@
     background-clip: text; color: transparent; line-height: 1; }
   .panel h1 .n3d { font-size: 26px; vertical-align: super; letter-spacing: 2px; }
   .tagline { color: #ffd9a8; margin: 10px 0 4px; font-size: 17px; }
-  .contentline { color: #b9a8e8; font-size: 13px; letter-spacing: 1px; margin-bottom: 16px; }
+  .mechanic { font-size: 23px; font-weight: 900; color: #ffd23e; letter-spacing: 1px;
+    margin: 4px 0 10px; text-shadow: 0 0 16px rgba(255,122,26,.65); }
+  .statblocks { display: flex; gap: 10px; justify-content: center; margin: 4px 0 18px; flex-wrap: wrap; }
+  .stat { background: rgba(255,122,26,.16); border: 1px solid rgba(255,210,62,.55); border-radius: 12px;
+    padding: 10px 14px 8px; min-width: 88px; }
+  .stat b { display: block; font-size: 30px; font-weight: 900; color: #ffd23e; line-height: 1; }
+  .stat span { font-size: 11px; letter-spacing: 2px; color: #ffe1b8; }
+  #boostRow { position: absolute; top: 138px; left: 50%; transform: translateX(-50%);
+    display: flex; gap: 8px; }
+  /* Row sits below the draft indicator (78px) and the off-track indicator
+     (108px): all three are centred, so sharing a band garbles the text. */
+  .chip { background: rgba(12,4,32,.72); border: 1px solid rgba(125,249,255,.55); border-radius: 8px;
+    padding: 5px 12px; font-size: 14px; font-weight: 800; letter-spacing: 1px; color: #7df9ff;
+    text-shadow: 0 0 8px rgba(0,200,255,.6); white-space: nowrap; }
+  .chip.gold { color: #ffd23e; border-color: rgba(255,210,62,.65); text-shadow: 0 0 8px rgba(255,122,26,.7); }
+  .tip { color: #7df9ff; font-size: 16px; margin: 2px 0 12px; }
   .btn { pointer-events: auto; cursor: pointer; border: none; border-radius: 12px; font-weight: 800;
     font-size: 20px; letter-spacing: 2px; color: #2a0e00; padding: 14px 44px;
     background: linear-gradient(180deg,#ffd23e,#ff7a1a); box-shadow: 0 4px 0 #a83c00, 0 8px 24px rgba(255,122,26,.5); }
@@ -107,8 +122,14 @@
       <div class="tb"><div class="lbl" id="lblLap">LAP</div><div class="val" id="hudLap">1<small>/3</small></div></div>
       <div class="tb"><div class="lbl" id="lblPos">POS</div><div class="val" id="hudPos">5<small>/5</small></div></div>
       <div class="tb"><div class="lbl" id="lblGap">GAP</div><div class="val" id="hudGap">+0.0<small>s</small></div></div>
+      <div class="tb"><div class="lbl" id="lblBehind">BEHIND</div><div class="val" id="hudBehind">—</div></div>
       <div class="tb"><div class="lbl" id="lblSpeed">SPEED</div><div class="val" id="hudSpeed">0<small> km/h</small></div></div>
       <div class="tb"><div class="lbl" id="lblNitro">NITRO</div><div id="nitroBarWrap"><div id="nitroBar"></div></div></div>
+    </div>
+    <div id="boostRow">
+      <div class="chip hidden" id="chipDrift">DRIFT x1</div>
+      <div class="chip gold hidden" id="chipNitro">NITRO READY</div>
+      <div class="chip hidden" id="chipDraft">DRAFT +8%</div>
     </div>
     <div id="tower"></div>
     <canvas id="minimap" width="240" height="160"></canvas>
@@ -125,7 +146,8 @@
     <div class="panel">
       <h1>SUNSET GP <span class="n3d">3D</span></h1>
       <div class="tagline" id="tagline">Chase the leader — every 0.1s of gap is a car length.</div>
-      <div class="contentline" id="contentLine">1 circuit &middot; 5 cars &middot; 3 difficulties &middot; 8 achievements &middot; 9 languages</div>
+      <div class="mechanic" id="mechanicLine">Draft behind rivals, boost on the straights.</div>
+      <div class="statblocks" id="statBlocks"></div>
       <button class="btn" id="startBtn">START RACE</button>
       <div class="diffrow" id="diffRow">
         <button class="diffbtn" data-diff="rookie">Rookie</button>
@@ -144,6 +166,7 @@
     <div class="panel">
       <h1 style="font-size:40px" id="resTitle">RACE RESULTS</h1>
       <div class="hook" id="resHook"></div>
+      <div class="tip" id="resTip"></div>
       <div class="bigstat" id="resStats"></div>
       <table class="res" id="resTable"></table>
       <div id="resAch" style="color:#ffd23e;font-size:15px;margin:6px 0 14px"></div>

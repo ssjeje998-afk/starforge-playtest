@@ -9,7 +9,7 @@ import { SoundEngine } from './audio.js';
 import { ACHIEVEMENTS, loadUnlocked, checkAchievements, saveBest, formatTime } from './achievements.js';
 import { t, getLang, cycleLang, setLang } from './i18n.js';
 import { trackPointAt, trackCurvatureAt } from './track.js';
-import { speedKmh } from './car.js';
+import { speedKmh, driftTier } from './car.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -113,6 +113,22 @@ function stageRace(r) {
       car.lapStart = 0;
       car.v = 260;
     });
+  } else if (SHOT === 'coast') {
+    // West straight, heading SOUTH toward the sea: the chase cam looks down
+    // the road at the beach, the sea and the islands on the horizon, with
+    // the sunset ahead-left — the cover shot must read "sunset coast" at a
+    // glance, not "a road in a desert". (s=350 on the main straight looks
+    // east, so the sea sits 90° off-axis and never enters the frame.)
+    const base = 6450;
+    const offsets = [180, 0, 90, 270, 360];
+    r.cars.forEach((car, i) => {
+      car.s = ((base - offsets[i]) % track.total + track.total) % track.total;
+      car.d = (i % 2 ? 30 : -30);
+      car.armed = true;
+      car.lap = 0;
+      car.lapStart = 0;
+      car.v = 300;
+    });
   } else if (SHOT === 'draft') {
     const base = 1200;
     r.cars.forEach((car, i) => {
@@ -142,7 +158,7 @@ function stageRace(r) {
 function startRace() {
   sound.ensure();
   race = new RaceState(world.track, difficulty);
-  if (SHOT === 'hairpin' || SHOT === 'draft') stageRace(race);
+  if (SHOT === 'hairpin' || SHOT === 'draft' || SHOT === 'coast') stageRace(race);
   world.clearCars();
   world.addCars(race.cars);
   world.addPads(race.pads);
@@ -316,6 +332,11 @@ function loop() {
     position: race ? race.positions().pos.get(race.player) : null,
     lap: race ? race.player.lap : null,
     totalTime: race && race.results ? race.results.totalTime : null,
+    tipKey: race && race.results ? race.results.tipKey || null : null,
+    behindGap: race ? race.gapToBehind(race.player).seconds : null,
+    driftTier: race ? driftTier(race.player.driftCharge, race.player.driftBoostT) : 0,
+    padDs: race ? race.nextPadDs(race.player) : null,
+    padCount: race ? race.pads.length : 0,
     speed: race ? speedKmh(race.player) : 0,
     nitro: race ? Math.round(race.player.nitro) : null,
     paused,
@@ -390,7 +411,7 @@ hud.showTitle();
 hud.setLabels();
 if (SHOT === 'results' || params.get('ff') === '1') {
   stageResults();
-} else if (SHOT === 'hairpin' || SHOT === 'draft') {
+} else if (SHOT === 'hairpin' || SHOT === 'draft' || SHOT === 'coast') {
   startRace();
 }
 requestAnimationFrame(loop);

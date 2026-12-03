@@ -3,7 +3,8 @@
 import { buildTrack } from './track.js';
 import { formatTime, ACHIEVEMENTS, loadUnlocked, loadBest } from './achievements.js';
 import { t, LANGUAGES, getLang } from './i18n.js';
-import { TOTAL_LAPS, RIVALS } from './race.js';
+import { TOTAL_LAPS, RIVALS, pickTip } from './race.js';
+import { driftTier } from './car.js';
 
 export function formatGap(seconds) {
   if (!isFinite(seconds)) return '--';
@@ -49,6 +50,14 @@ export class Hud {
       ? t('youWon')
       : t('youWere', { gap: r.gapToFirst.toFixed(1) });
     $('resHook').textContent = hook;
+    // One concrete fix tip from this run's telemetry (hairpin / off-track /
+    // contacts / draft / consistency), never a generic platitude.
+    const tip = pickTip(r.tipStats || {
+      hairpinLoss: 0, offTrackTime: 0, contacts: 0, draftTime: 99,
+      lapTimes: [], bestLap: null, gapToFirst: r.gapToFirst,
+    });
+    r.tipKey = tip.key;
+    $('resTip').textContent = `\u{1F4A1} ${t('tip')} — ${t(tip.key, tip.params)}`;
     $('resStats').innerHTML =
       `${t('totalTime')}: <b>${formatTime(r.totalTime)}</b> &nbsp;·&nbsp; ` +
       `${t('bestLap')}: <b>${formatTime(r.bestLap)}</b> &nbsp;·&nbsp; ` +
@@ -79,7 +88,15 @@ export class Hud {
 
   renderTitle() {
     $('tagline').textContent = t('tagline');
-    $('contentLine').textContent = t('contentLine');
+    // One-sentence mechanic, bold and unmissable (retrospective item 1).
+    $('mechanicLine').textContent = t('mechanic');
+    // Content numbers as big colour blocks (retrospective item 3).
+    const stats = [
+      { n: 1, k: 'statTrack' }, { n: 5, k: 'statCars' }, { n: 3, k: 'statDiff' },
+      { n: 8, k: 'statAch' }, { n: 9, k: 'statLang' }, { n: 4, k: 'statSkills' },
+    ];
+    $('statBlocks').innerHTML = stats.map((s) =>
+      `<div class="stat"><b>${s.n}</b><span>${t(s.k)}</span></div>`).join('');
     $('startBtn').textContent = t('start');
     $('howto').textContent = t('howTo') + ' · C camera';
     $('rosterTitle').textContent = t('roster');
@@ -119,6 +136,44 @@ export class Hud {
     $('hudGap').innerHTML = gap.leading
       ? `LEAD ${formatGap(gap.seconds)}<small>s</small>`
       : `${formatGap(gap.seconds)}<small>s</small>`;
+    // Nearest threat: how far behind the car chasing you is.
+    const behind = race.gapToBehind(p);
+    $('hudBehind').innerHTML = behind.seconds === null
+      ? '—'
+      : `+${behind.seconds.toFixed(1)}<small>s</small>`;
+    // Top-bar multiplier chips: the next action's value, visible BEFORE the
+    // player does it (retrospective item 2).
+    const tier = driftTier(p.driftCharge, p.driftBoostT);
+    const chipDrift = $('chipDrift');
+    if (tier > 0) {
+      chipDrift.classList.remove('hidden');
+      chipDrift.textContent = p.driftBoostT > 0 ? t('driftBoost') : `DRIFT x${tier}`;
+      chipDrift.style.color = tier >= 3 ? '#ffd23e' : '#7df9ff';
+    } else {
+      chipDrift.classList.add('hidden');
+    }
+    // Nitro: a pad ahead is worth steering for (+25); otherwise READY means
+    // a burst is banked — the value of pressing SPACE, shown up front.
+    const chipNitro = $('chipNitro');
+    const padDs = race.nextPadDs(p);
+    if (padDs !== null && padDs < 600) {
+      chipNitro.classList.remove('hidden');
+      chipNitro.textContent = t('padAhead', { d: Math.round(padDs) });
+    } else if (p.nitro >= 50 && !p.nitroActive) {
+      chipNitro.classList.remove('hidden');
+      chipNitro.textContent = t('nitroReady');
+    } else {
+      chipNitro.classList.add('hidden');
+    }
+    // Draft: only the "close in" hint lives in the chip row — the big
+    // SLIPSTREAM indicator already celebrates the active tow.
+    const chipDraft = $('chipDraft');
+    if (!p.drafting && race.carAheadOf(p, 300, 75)) {
+      chipDraft.classList.remove('hidden');
+      chipDraft.textContent = t('draftNear');
+    } else {
+      chipDraft.classList.add('hidden');
+    }
     $('hudSpeed').innerHTML = `${Math.max(0, Math.round(Math.abs(p.v) * 0.6))}<small> km/h</small>`;
     $('nitroBar').style.width = `${p.nitro.toFixed(0)}%`;
     // Position tower.
@@ -225,6 +280,7 @@ export class Hud {
     $('lblLap').textContent = t('lap');
     $('lblPos').textContent = t('pos');
     $('lblGap').textContent = t('gap');
+    $('lblBehind').textContent = t('behind');
     $('lblSpeed').textContent = t('speed');
     $('lblNitro').textContent = t('nitro');
   }

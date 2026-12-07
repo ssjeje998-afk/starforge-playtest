@@ -16,6 +16,189 @@ const CAT_W = 44;
 const CAT_H = 46;
 const CAT_SLIDE_H = 26;
 
+// ---- 猫皮肤：橘猫 / 白猫 / 灰猫（全部程序化绘制）----
+// 橘猫、白猫按视频里那两只猫的样子画：橘猫橘色带条纹，白猫纯白。
+const SKINS = {
+  orange: { label: '橘猫', body: 0xe8913a, belly: 0xf7d9a0, stripe: 0xc96f1e, legDark: 0xc96f1e, legDarkBelly: 0xe8c48a, eye: 0x2f7d4f, whisker: 0xffffff, mouth: 0x8a5a2a },
+  white: { label: '白猫', body: 0xf6f1e7, belly: 0xffffff, stripe: 0xd9d2c2, legDark: 0xd9d2c2, legDarkBelly: 0xf6f1e7, eye: 0x3b82c4, whisker: 0xb8b0a0, mouth: 0x9a8a7a },
+  gray: { label: '灰猫', body: 0x9aa0a6, belly: 0xd3d7da, stripe: 0x6e747a, legDark: 0x6e747a, legDarkBelly: 0xb9bec2, eye: 0x2f7d4f, whisker: 0xffffff, mouth: 0x5a5f66 },
+};
+const SKIN_ORDER = ['orange', 'white', 'gray'];
+
+// 背景音乐：C 大调轻快循环，16 步（8 分音符，约 132BPM）
+const BGM_MELODY = ['E5', 'G5', 'A5', 'G5', 'E5', 'C5', 'D5', 'E5', 'G5', 'E5', 'D5', 'C5', 'D5', 'E5', 'C5', 0];
+const BGM_BASS = ['C3', 0, 0, 0, 'F3', 0, 0, 0, 'G3', 0, 0, 0, 'C3', 0, 0, 0];
+const BGM_STEP_MS = 227;
+
+// 程序化音效：全部 WebAudio 合成，无外部音频文件。
+// AudioContext 在第一次手势（点屏幕 / 按键）时才创建；创建失败时所有播放静默 no-op，不报错。
+class Sfx {
+  constructor() {
+    this.ctx = null;
+    this.noiseBuf = null;
+    this.muted = false;
+    try { this.muted = localStorage.getItem('cat-parkour-muted') === '1'; } catch (e) { /* 无痕迹模式 */ }
+    this.log = []; // 播放记录（只给验收脚本用，记意图不记是否真出声）
+  }
+  unlock() {
+    try {
+      if (!this.ctx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        this.ctx = new AC();
+        const len = this.ctx.sampleRate;
+        this.noiseBuf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+        const d = this.noiseBuf.getChannelData(0);
+        for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+      }
+      if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+    } catch (e) { this.ctx = null; }
+  }
+  noteFreq(n) {
+    const names = { C: 0, 'C#': 1, D: 2, 'D#': 3, E: 4, F: 5, 'F#': 6, G: 7, 'G#': 8, A: 9, 'A#': 10, B: 11 };
+    const m = /^([A-G]#?)(\d)$/.exec(n);
+    const midi = 12 * (Number(m[2]) + 1) + names[m[1]];
+    return 440 * Math.pow(2, (midi - 69) / 12);
+  }
+  tone({ f0, f1 = 0, dur = 0.15, type = 'sine', vol = 0.15, when = 0 }) {
+    if (!this.ctx || this.muted) return;
+    try {
+      const t0 = this.ctx.currentTime + when;
+      const o = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      o.type = type;
+      o.frequency.setValueAtTime(f0, t0);
+      if (f1) o.frequency.exponentialRampToValueAtTime(Math.max(1, f1), t0 + dur);
+      g.gain.setValueAtTime(vol, t0);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+      o.connect(g);
+      g.connect(this.ctx.destination);
+      o.start(t0);
+      o.stop(t0 + dur + 0.02);
+    } catch (e) { /* 播放失败不影响游戏 */ }
+  }
+  noise({ dur = 0.2, vol = 0.12, f0 = 1200, f1 = 300, when = 0 }) {
+    if (!this.ctx || this.muted || !this.noiseBuf) return;
+    try {
+      const t0 = this.ctx.currentTime + when;
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuf;
+      src.loop = true;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.value = 1;
+      bp.frequency.setValueAtTime(f0, t0);
+      bp.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t0 + dur);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(vol, t0);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(this.ctx.destination);
+      src.start(t0);
+      src.stop(t0 + dur + 0.02);
+    } catch (e) { /* 播放失败不影响游戏 */ }
+  }
+  play(name) {
+    this.log.push(name);
+    if (this.log.length > 40) this.log.shift();
+    if (!this.ctx || this.muted) return;
+    switch (name) {
+      case 'jump': this.tone({ f0: 300, f1: 620, dur: 0.14, type: 'triangle', vol: 0.18 }); break;
+      case 'doubleJump': this.tone({ f0: 450, f1: 920, dur: 0.14, type: 'triangle', vol: 0.18 }); break;
+      case 'fish':
+        this.tone({ f0: 880, dur: 0.09, vol: 0.16 });
+        this.tone({ f0: 1318, dur: 0.14, vol: 0.16, when: 0.08 });
+        break;
+      case 'slide': this.noise({ dur: 0.22, vol: 0.10, f0: 1400, f1: 320 }); break;
+      case 'climb':
+        [420, 540, 680].forEach((f, i) => this.tone({ f0: f, dur: 0.07, type: 'square', vol: 0.06, when: i * 0.07 }));
+        break;
+      case 'crash':
+        this.noise({ dur: 0.25, vol: 0.2, f0: 900, f1: 150 });
+        this.tone({ f0: 160, f1: 55, dur: 0.3, vol: 0.25 });
+        break;
+      case 'pit': this.tone({ f0: 760, f1: 190, dur: 0.5, vol: 0.18 }); break;
+      case 'gameover':
+        [523, 440, 349, 262].forEach((f, i) => this.tone({ f0: f, dur: 0.2, type: 'triangle', vol: 0.14, when: i * 0.17 }));
+        break;
+    }
+  }
+}
+
+// 按皮肤配色画一套猫贴图：body / leg / leg-dark / tail
+function drawCatTextures(g, key, pal) {
+  // ---- 猫身体 + 头（100x64，朝右）----
+  g.clear();
+  g.fillStyle(pal.body, 1);
+  g.fillEllipse(44, 42, 54, 32);
+  g.fillStyle(pal.belly, 1);
+  g.fillEllipse(46, 48, 38, 18);
+  // 背部虎纹
+  g.fillStyle(pal.stripe, 1);
+  for (const [x, y, w] of [[26, 30, 5], [36, 27, 5], [48, 27, 5]]) {
+    g.fillRoundedRect(x, y, w, 10, 2);
+  }
+  // 头
+  g.fillStyle(pal.body, 1);
+  g.fillCircle(72, 24, 15);
+  // 耳朵（三角 + 粉色内耳）
+  g.fillStyle(pal.body, 1);
+  g.fillPoints([{ x: 60, y: 14 }, { x: 64, y: 0 }, { x: 70, y: 12 }], true);
+  g.fillPoints([{ x: 74, y: 12 }, { x: 80, y: 0 }, { x: 84, y: 13 }], true);
+  g.fillStyle(0xf2a0b5, 1);
+  g.fillPoints([{ x: 63, y: 11 }, { x: 65, y: 4 }, { x: 68, y: 11 }], true);
+  g.fillPoints([{ x: 76, y: 11 }, { x: 79, y: 4 }, { x: 81, y: 11 }], true);
+  // 头顶纹
+  g.fillStyle(pal.stripe, 1);
+  g.fillRoundedRect(66, 10, 3, 7, 1);
+  g.fillRoundedRect(72, 9, 3, 7, 1);
+  g.fillRoundedRect(78, 10, 3, 7, 1);
+  // 眼睛 + 鼻子 + 嘴 + 胡须
+  g.fillStyle(pal.eye, 1);
+  g.fillCircle(79, 22, 3);
+  g.fillStyle(0x1c1c1c, 1);
+  g.fillCircle(79, 22, 1.5);
+  g.fillStyle(0xe86a7a, 1);
+  g.fillPoints([{ x: 84, y: 28 }, { x: 89, y: 28 }, { x: 86.5, y: 31 }], true);
+  g.lineStyle(1, pal.mouth, 0.8);
+  g.beginPath(); g.moveTo(86, 31); g.lineTo(84, 35); g.lineTo(82, 34); g.strokePath();
+  g.beginPath(); g.moveTo(86, 31); g.lineTo(88, 35); g.lineTo(90, 34); g.strokePath();
+  g.lineStyle(1, pal.whisker, 0.7);
+  for (const [x1, y1, x2, y2] of [[84, 24, 94, 20], [84, 28, 95, 28], [84, 32, 94, 36]]) {
+    g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.strokePath();
+  }
+  // 腮红
+  g.fillStyle(0xf2a0b5, 0.5);
+  g.fillCircle(76, 30, 3);
+  g.generateTexture(`cat-body-${key}`, 100, 64);
+
+  // ---- 猫腿（12x30，支点在顶部）----
+  g.clear();
+  g.fillStyle(pal.body, 1);
+  g.fillRoundedRect(2, 0, 8, 26, 4);
+  g.fillStyle(pal.belly, 1);
+  g.fillEllipse(6, 27, 9, 5);
+  g.generateTexture(`cat-leg-${key}`, 12, 30);
+  g.clear();
+  g.fillStyle(pal.legDark, 0.9);
+  g.fillRoundedRect(2, 0, 8, 26, 4);
+  g.fillStyle(pal.legDarkBelly, 1);
+  g.fillEllipse(6, 27, 9, 5);
+  g.generateTexture(`cat-leg-dark-${key}`, 12, 30);
+
+  // ---- 猫尾巴（44x16，支点在右端）----
+  g.clear();
+  g.fillStyle(pal.body, 1);
+  g.fillEllipse(20, 8, 40, 9);
+  g.fillStyle(pal.stripe, 1);
+  g.fillEllipse(10, 8, 10, 9);
+  g.fillEllipse(22, 8, 8, 9);
+  g.fillStyle(pal.belly, 1);
+  g.fillEllipse(40, 8, 8, 7);
+  g.generateTexture(`cat-tail-${key}`, 44, 16);
+}
+
 function polyPoints(cx, cy, radii, rot = 0) {
   const pts = [];
   for (let i = 0; i < radii.length; i++) {
@@ -28,6 +211,15 @@ function polyPoints(cx, cy, radii, rot = 0) {
 class CatParkour extends Phaser.Scene {
   constructor() {
     super('CatParkour');
+    this.sfx = new Sfx();
+    this.skin = 'orange';
+    try {
+      const saved = localStorage.getItem('cat-parkour-skin');
+      if (saved && SKINS[saved]) this.skin = saved;
+    } catch (e) { /* 无痕迹模式 */ }
+    this.bgmEvent = null;
+    this.bgmStepIdx = 0;
+    this.skinItems = null;
     this.state = 'menu'; // menu | playing | dying | over
     this.score = 0;
     this.fishCount = 0;
@@ -56,76 +248,8 @@ class CatParkour extends Phaser.Scene {
     g.fillCircle(8, 8, 2.5);
     g.generateTexture('softdot', 16, 16);
 
-    // ---- 猫身体 + 头（100x64，朝右）----
-    g.clear();
-    // 身体：椭圆 + 奶油肚皮
-    g.fillStyle(0xe8913a, 1);
-    g.fillEllipse(44, 42, 54, 32);
-    g.fillStyle(0xf7d9a0, 1);
-    g.fillEllipse(46, 48, 38, 18);
-    // 背部虎纹
-    g.fillStyle(0xc96f1e, 1);
-    for (const [x, y, w] of [[26, 30, 5], [36, 27, 5], [48, 27, 5]]) {
-      g.fillRoundedRect(x, y, w, 10, 2);
-    }
-    // 头
-    g.fillStyle(0xe8913a, 1);
-    g.fillCircle(72, 24, 15);
-    // 耳朵（三角 + 粉色内耳）
-    g.fillStyle(0xe8913a, 1);
-    g.fillPoints([{ x: 60, y: 14 }, { x: 64, y: 0 }, { x: 70, y: 12 }], true);
-    g.fillPoints([{ x: 74, y: 12 }, { x: 80, y: 0 }, { x: 84, y: 13 }], true);
-    g.fillStyle(0xf2a0b5, 1);
-    g.fillPoints([{ x: 63, y: 11 }, { x: 65, y: 4 }, { x: 68, y: 11 }], true);
-    g.fillPoints([{ x: 76, y: 11 }, { x: 79, y: 4 }, { x: 81, y: 11 }], true);
-    // 头顶纹
-    g.fillStyle(0xc96f1e, 1);
-    g.fillRoundedRect(66, 10, 3, 7, 1);
-    g.fillRoundedRect(72, 9, 3, 7, 1);
-    g.fillRoundedRect(78, 10, 3, 7, 1);
-    // 眼睛（绿）+ 鼻子 + 嘴 + 胡须
-    g.fillStyle(0x2f7d4f, 1);
-    g.fillCircle(79, 22, 3);
-    g.fillStyle(0x1c1c1c, 1);
-    g.fillCircle(79, 22, 1.5);
-    g.fillStyle(0xe86a7a, 1);
-    g.fillPoints([{ x: 84, y: 28 }, { x: 89, y: 28 }, { x: 86.5, y: 31 }], true);
-    g.lineStyle(1, 0x8a5a2a, 0.8);
-    g.beginPath(); g.moveTo(86, 31); g.lineTo(84, 35); g.lineTo(82, 34); g.strokePath();
-    g.beginPath(); g.moveTo(86, 31); g.lineTo(88, 35); g.lineTo(90, 34); g.strokePath();
-    g.lineStyle(1, 0xffffff, 0.7);
-    for (const [x1, y1, x2, y2] of [[84, 24, 94, 20], [84, 28, 95, 28], [84, 32, 94, 36]]) {
-      g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.strokePath();
-    }
-    // 腮红
-    g.fillStyle(0xf2a0b5, 0.5);
-    g.fillCircle(76, 30, 3);
-    g.generateTexture('cat-body', 100, 64);
-
-    // ---- 猫腿（12x30，支点在顶部）----
-    g.clear();
-    g.fillStyle(0xe8913a, 1);
-    g.fillRoundedRect(2, 0, 8, 26, 4);
-    g.fillStyle(0xf7d9a0, 1);
-    g.fillEllipse(6, 27, 9, 5);
-    g.generateTexture('cat-leg', 12, 30);
-    g.clear();
-    g.fillStyle(0xc96f1e, 0.9);
-    g.fillRoundedRect(2, 0, 8, 26, 4);
-    g.fillStyle(0xe8c48a, 1);
-    g.fillEllipse(6, 27, 9, 5);
-    g.generateTexture('cat-leg-dark', 12, 30);
-
-    // ---- 猫尾巴（44x16，支点在右端）----
-    g.clear();
-    g.fillStyle(0xe8913a, 1);
-    g.fillEllipse(20, 8, 40, 9);
-    g.fillStyle(0xc96f1e, 1);
-    g.fillEllipse(10, 8, 10, 9);
-    g.fillEllipse(22, 8, 8, 9);
-    g.fillStyle(0xf7d9a0, 1);
-    g.fillEllipse(40, 8, 8, 7);
-    g.generateTexture('cat-tail', 44, 16);
+    // ---- 三只猫的皮肤贴图（橘猫 / 白猫 / 灰猫，全部程序化绘制）----
+    for (const key of SKIN_ORDER) drawCatTextures(g, key, SKINS[key]);
 
     // ---- 小鱼干（36x20，金色）----
     g.clear();
@@ -305,12 +429,12 @@ class CatParkour extends Phaser.Scene {
       inPitFall: false, // 掉坑中（锁死，坑滑走也救不回来）
     };
     const c = this.cat;
-    c.tail = this.add.image(-30, -46, 'cat-tail').setOrigin(1, 0.5);
-    c.legBL1 = this.add.image(-16, -34, 'cat-leg-dark').setOrigin(0.5, 0.08);
-    c.legBL2 = this.add.image(-10, -34, 'cat-leg-dark').setOrigin(0.5, 0.08);
-    c.legFL1 = this.add.image(14, -34, 'cat-leg').setOrigin(0.5, 0.08);
-    c.legFL2 = this.add.image(20, -34, 'cat-leg').setOrigin(0.5, 0.08);
-    c.body = this.add.image(0, -36, 'cat-body');
+    c.tail = this.add.image(-30, -46, 'cat-tail-' + this.skin).setOrigin(1, 0.5);
+    c.legBL1 = this.add.image(-16, -34, 'cat-leg-dark-' + this.skin).setOrigin(0.5, 0.08);
+    c.legBL2 = this.add.image(-10, -34, 'cat-leg-dark-' + this.skin).setOrigin(0.5, 0.08);
+    c.legFL1 = this.add.image(14, -34, 'cat-leg-' + this.skin).setOrigin(0.5, 0.08);
+    c.legFL2 = this.add.image(20, -34, 'cat-leg-' + this.skin).setOrigin(0.5, 0.08);
+    c.body = this.add.image(0, -36, 'cat-body-' + this.skin);
     c.shadow = this.add.ellipse(CAT_X, GROUND_Y + 8, 44, 9, 0x000000, 0.22).setDepth(1);
     this.catContainer = this.add.container(CAT_X, GROUND_Y,
       [c.tail, c.legBL1, c.legBL2, c.body, c.legFL1, c.legFL2]).setDepth(5);
@@ -337,6 +461,13 @@ class CatParkour extends Phaser.Scene {
     this.fishText = this.add.text(WIDTH - 16, 40, '小鱼干 0', { fontSize: '18px', color: '#ffd93b' })
       .setOrigin(1, 0).setDepth(10).setStroke('#1c3a5e', 3);
 
+    // 静音开关（右下角按钮 + M 键），默认开，状态存 localStorage
+    this.muteBg = this.add.rectangle(WIDTH - 12, HEIGHT - 12, 96, 30, 0x14263e, 0.85)
+      .setOrigin(1, 1).setDepth(21).setInteractive({ useHandCursor: true });
+    this.muteText = this.add.text(WIDTH - 18, HEIGHT - 40, this.sfx.muted ? '音效：关' : '音效：开',
+      { fontSize: '15px', color: '#ffffff' }).setOrigin(1, 0).setDepth(22);
+    this.muteBg.on('pointerdown', () => this.toggleMute());
+
     // 输入：空格/上键跳，下键滑铲，R 重开
     this.keys = this.input.keyboard.addKeys('UP,DOWN,LEFT,RIGHT,SPACE,W,A,S,D,R');
     this.input.keyboard.addCapture(['UP', 'DOWN', 'LEFT', 'RIGHT', 'SPACE']);
@@ -347,11 +478,15 @@ class CatParkour extends Phaser.Scene {
     this.input.keyboard.on('keydown-S', () => { if (this.state === 'playing') this.startSlide(); });
     this.input.keyboard.on('keyup-DOWN', () => this.endSlide());
     this.input.keyboard.on('keyup-S', () => this.endSlide());
+    this.input.keyboard.on('keydown-M', () => this.toggleMute());
+    this.input.keyboard.on('keydown', () => this.sfx.unlock());
     // 手机：点屏幕跳，下滑滑铲
     this.touchStartY = null;
     this.touchSliding = false;
     this.input.on('pointerdown', (p) => {
+      this.sfx.unlock();
       if (this.state !== 'playing') return;
+      if (p.x > WIDTH - 120 && p.y > HEIGHT - 48) return; // 静音按钮区域，不触发跳
       this.touchStartY = p.y;
       this.onJumpKey();
     });
@@ -378,22 +513,42 @@ class CatParkour extends Phaser.Scene {
     this.scrollSpeed = 60; // 菜单里猫原地慢跑，背景缓缓走
     this.menuBox = this.add.container(WIDTH / 2, HEIGHT / 2).setDepth(20);
     const panel = this.add.rectangle(0, 0, 560, 340, 0x14263e, 0.95).setStrokeStyle(2, 0xffc93b);
-    const title = this.add.text(0, -120, '猫跑酷', { fontSize: '60px', color: '#ffd93b' }).setOrigin(0.5);
-    const sub = this.add.text(0, -52, '空格 / 上键 / 点屏幕：跳（可二段跳）\n下键：滑铲过横杆 · 靠近高墙自动攀爬\n跳过木箱和深坑，吃小鱼干 +50 分', {
-      fontSize: '19px', color: '#ffffff', align: 'center', lineSpacing: 9,
+    const title = this.add.text(0, -130, '猫跑酷', { fontSize: '56px', color: '#ffd93b' }).setOrigin(0.5);
+    // 皮肤选择：三只猫，点中即换（标题屏下方的猫实时换装）
+    const skinLabel = this.add.text(0, -96, '选一只猫：', { fontSize: '16px', color: '#9aa5b1' }).setOrigin(0.5);
+    this.skinItems = {};
+    const skinRow = [];
+    SKIN_ORDER.forEach((key, i) => {
+      const x = (i - 1) * 130;
+      const item = this.add.container(x, -48);
+      const bg = this.add.rectangle(0, 0, 112, 74, 0x0f1e33)
+        .setStrokeStyle(key === this.skin ? 3 : 1, key === this.skin ? 0xffc93b : 0x3a4a63)
+        .setInteractive({ useHandCursor: true });
+      const img = this.add.image(0, -12, 'cat-body-' + key).setScale(0.55);
+      const label = this.add.text(0, 24, SKINS[key].label, { fontSize: '15px', color: '#ffffff' }).setOrigin(0.5);
+      bg.on('pointerdown', () => this.applySkin(key));
+      item.add([bg, img, label]);
+      this.skinItems[key] = { item, bg };
+      skinRow.push(item);
+    });
+    const sub = this.add.text(0, 12, '空格 / 上键 / 点屏幕：跳（可二段跳）\n下键：滑铲过横杆 · 靠近高墙自动攀爬', {
+      fontSize: '17px', color: '#ffffff', align: 'center', lineSpacing: 8,
     }).setOrigin(0.5);
     const btn = this.add.rectangle(0, 100, 220, 60, 0x35d07f).setInteractive({ useHandCursor: true });
     const btnText = this.add.text(0, 100, '开始跑酷', { fontSize: '26px', color: '#06281a' }).setOrigin(0.5);
     const bestLine = this.add.text(0, 152, this.best > 0 ? `最高分 ${this.best}` : '跑起来，像猫一样丝滑',
       { fontSize: '16px', color: '#9aa5b1' }).setOrigin(0.5);
     btn.on('pointerdown', () => this.startGame());
-    this.menuBox.add([panel, title, sub, btn, btnText, bestLine]);
+    this.menuBox.add([panel, title, skinLabel, ...skinRow, sub, btn, btnText, bestLine]);
     this.input.keyboard.once('keydown-SPACE', () => { if (this.state === 'menu') this.startGame(); });
   }
 
   startGame() {
     if (this.menuBox) { this.menuBox.destroy(); this.menuBox = null; }
+    this.skinItems = null;
     if (this.overBox) { this.overBox.destroy(); this.overBox = null; }
+    this.sfx.unlock();
+    this.startBgm();
     this.clearWorld();
     this.score = 0;
     this.fishCount = 0;
@@ -413,10 +568,62 @@ class CatParkour extends Phaser.Scene {
     this.updateHUD();
   }
 
+  // ---------------- 皮肤 / 音效 ----------------
+
+  applySkin(skin) {
+    if (!SKINS[skin]) return;
+    this.skin = skin;
+    try { localStorage.setItem('cat-parkour-skin', skin); } catch (e) { /* 无痕迹模式 */ }
+    const c = this.cat;
+    if (c.body) {
+      c.body.setTexture('cat-body-' + skin);
+      c.legBL1.setTexture('cat-leg-dark-' + skin);
+      c.legBL2.setTexture('cat-leg-dark-' + skin);
+      c.legFL1.setTexture('cat-leg-' + skin);
+      c.legFL2.setTexture('cat-leg-' + skin);
+      c.tail.setTexture('cat-tail-' + skin);
+    }
+    if (this.skinItems) {
+      for (const [key, item] of Object.entries(this.skinItems)) {
+        item.bg.setStrokeStyle(key === skin ? 3 : 1, key === skin ? 0xffc93b : 0x3a4a63);
+      }
+    }
+  }
+
+  toggleMute() {
+    this.sfx.muted = !this.sfx.muted;
+    try { localStorage.setItem('cat-parkour-muted', this.sfx.muted ? '1' : '0'); } catch (e) { /* 无痕迹模式 */ }
+    if (this.muteText) this.muteText.setText(this.sfx.muted ? '音效：关' : '音效：开');
+    return this.sfx.muted;
+  }
+
+  startBgm() {
+    this.bgmStepIdx = 0;
+    if (this.bgmEvent) this.bgmEvent.remove();
+    this.bgmEvent = this.time.addEvent({
+      delay: BGM_STEP_MS, loop: true, callback: () => this.bgmStep(),
+    });
+  }
+
+  stopBgm() {
+    if (this.bgmEvent) { this.bgmEvent.remove(); this.bgmEvent = null; }
+  }
+
+  bgmStep() {
+    if (this.state !== 'playing') return;
+    const i = this.bgmStepIdx % 16;
+    this.bgmStepIdx++;
+    const m = BGM_MELODY[i];
+    if (m) this.sfx.tone({ f0: this.sfx.noteFreq(m), dur: 0.2, type: 'triangle', vol: 0.06 });
+    const b = BGM_BASS[i];
+    if (b) this.sfx.tone({ f0: this.sfx.noteFreq(b), dur: 0.24, type: 'sine', vol: 0.08 });
+  }
+
   gameOver(reason) {
     if (this.state !== 'playing' && this.state !== 'dying') return;
     this.state = 'over';
     this.scrollSpeed = 0;
+    this.sfx.play('gameover');
     const distM = Math.floor(this.distPx / 50);
     const isRecord = this.score > this.best;
     if (isRecord) {
@@ -456,6 +663,7 @@ class CatParkour extends Phaser.Scene {
       c.jumps = 2;
       c.sqY = 1.12; c.sqX = 0.94;
       this.dustFx.explode(4, c.x, c.feetY + 6);
+      this.sfx.play('doubleJump');
     }
   }
 
@@ -467,12 +675,14 @@ class CatParkour extends Phaser.Scene {
     c.jumps = 1;
     c.sqY = 1.14; c.sqX = 0.92; // 起跳拉伸
     this.dustFx.explode(5, c.x, GROUND_Y);
+    this.sfx.play('jump');
   }
 
   startSlide() {
     const c = this.cat;
-    if (this.state !== 'playing' || c.climbing || !c.grounded) return;
+    if (this.state !== 'playing' || c.climbing || !c.grounded || c.sliding) return;
     c.sliding = true;
+    this.sfx.play('slide');
   }
 
   endSlide() {
@@ -609,6 +819,7 @@ class CatParkour extends Phaser.Scene {
   startClimb(wall) {
     const c = this.cat;
     c.climbing = true;
+    this.sfx.play('climb');
     c.climbT = 0;
     c.climbWall = wall;
     c.vy = 0;
@@ -671,6 +882,8 @@ class CatParkour extends Phaser.Scene {
     if (this.state !== 'playing') return;
     this.state = 'dying';
     this.scrollSpeed = 0;
+    this.stopBgm();
+    this.sfx.play(reason === '掉进坑里了！' ? 'pit' : 'crash');
     const c = this.cat;
     c.sliding = false;
     c.chargeT = 0;
@@ -875,6 +1088,7 @@ class CatParkour extends Phaser.Scene {
         f.img.destroy();
         this.fishes.splice(this.fishes.indexOf(f), 1);
         this.fishCount += 1;
+        this.sfx.play('fish');
         this.sparkFx.explode(10, f.x, f.y);
         const pop = this.add.text(f.x, f.y - 10, '+50', { fontSize: '20px', color: '#ffd93b' })
           .setOrigin(0.5).setDepth(11).setStroke('#7a5222', 3);
@@ -973,6 +1187,12 @@ class CatParkour extends Phaser.Scene {
       spawnPlatform: (x) => { const o = this.addPlatform(x, true); return { type: o.type, x: o.x }; },
       spawnFish: (x, y) => { const f = this.addFish(x, y); return { x: f.x, y: f.y }; },
       teleport: (x, y) => { this.cat.feetY = y; this.cat.x = x; },
+      skin: () => this.skin,
+      setSkin: (s) => { this.applySkin(s); return this.skin; },
+      muted: () => this.sfx.muted,
+      toggleMute: () => this.toggleMute(),
+      sfxLog: () => [...this.sfx.log],
+      bgmPlaying: () => !!this.bgmEvent && this.state === 'playing',
     };
   }
 }

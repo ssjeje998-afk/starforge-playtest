@@ -22,7 +22,9 @@
 
 ## Art direction
 
-全部程序化绘制，无外部素材、无联网：蓝天平滑渐变 + 太阳 + 飘云 + 远山 + 灌木（三层视差）+ 草地滚动细节；橘色虎纹猫（身体 + 头 + 耳朵 + 胡须 + 腮红，四条独立腿 + 独立尾巴）；木箱、警示横杆、砖墙、悬空木平台、深坑、小鱼干全是 Graphics 现画；跑步扬尘、吃鱼金色星光、落地“+50”飘字。
+全部程序化绘制，无外部素材、无联网：蓝天平滑渐变 + 太阳 + 飘云 + 远山 + 灌木（三层视差）+ 草地滚动细节；三只猫皮肤（橘猫 / 白猫 / 灰猫，身体 + 头 + 耳朵 + 胡须 + 腮红，四条独立腿 + 独立尾巴）；木箱、警示横杆、砖墙、悬空木平台、深坑、小鱼干全是 Graphics 现画；跑步扬尘、吃鱼金色星光、落地“+50”飘字。橘猫、白猫按视频里那两只猫的样子画：橘猫橘色带条纹，白猫纯白、蓝眼睛。
+
+音效全部 WebAudio 程序化合成，无外部音频文件：跳（上滑音）、二段跳（更高）、吃鱼（两声叮）、滑铲（风声）、攀爬（三声短促上行）、撞障碍（闷响）、掉坑（下滑哨音）、结算小调（四音下行）；背景音乐是 C 大调轻快循环（16 步旋律 + 低音，约 132BPM）。右下角有静音按钮（点按）+ M 键，默认开着，状态存 localStorage；音频只在第一次手势后创建，创建失败时静默跳过、不影响游戏。
 
 ### 丝滑跑动的来源——视频观察（2026-12-07）
 
@@ -38,7 +40,7 @@
 
 ## Input and presentation
 
-空格 / 上键 / 点屏幕跳（可二段跳）· 下键滑铲 · 靠近高墙自动攀爬 · 点“开始跑酷”开局 · 点“再来一把”或按 R 重开。手机：点屏幕跳、下滑滑铲。标题屏一张面板 + 大号开始按钮；无音效。`window.__game` 调试快照：state / score / distance / fishCount / cat / obstacles / pits / fishes / start / jump / slide / setSpawn / spawnCrate / spawnBar / spawnWall / spawnPit / spawnPlatform / spawnFish / teleport（只给验收脚本用）。
+空格 / 上键 / 点屏幕跳（可二段跳）· 下键滑铲 · 靠近高墙自动攀爬 · 点“开始跑酷”开局 · 点“再来一把”或按 R 重开 · M 键或右下角按钮开关音效。手机：点屏幕跳、下滑滑铲。标题屏一张面板 + 皮肤选择（橘猫 / 白猫 / 灰猫，点中即换，标题屏下方的猫实时换装，选择存 localStorage）+ 大号开始按钮；右下角常驻静音按钮。`window.__game` 调试快照：state / score / distance / fishCount / cat / obstacles / pits / fishes / start / jump / slide / setSpawn / spawnCrate / spawnBar / spawnWall / spawnPit / spawnPlatform / spawnFish / teleport / skin / setSkin / muted / toggleMute / sfxLog / bgmPlaying（只给验收脚本用）。
 
 ## Verification — 2026-12-07
 
@@ -54,4 +56,23 @@
   5. 攀爬时容器只更新了位置、没应用 `rotation`/`scale`，猫爬墙时不会竖起来；补上 `setRotation`/`setScale`。
 - 无头环境游戏时钟只有真实时间的约 0.25–0.5 倍（低帧率 + dt 钳制 0.05s），验收等待超时按此标定（撞箱 10s、掉坑 12s）。
 - 截图：`screenshots/cat-title.png`、`cat-play.png`、`cat-over.png`（本地验收用，不随游戏上传）。
-- 未做的：音效、更多猫皮肤、关卡/昼夜切换——以后按需加。
+- 未做的：关卡/昼夜切换——以后按需加。
+
+## Verification — 2026-12-07（第二轮：音效 + 猫皮肤）
+
+在第一轮基础上加了两样东西，没推倒重做：
+
+- **音效（WebAudio 程序化合成，无外部音频文件）**：跳、二段跳（音调更高）、吃鱼、滑铲、攀爬、撞障碍、掉坑、结算小调；背景音乐 C 大调轻快循环（16 步旋律 + 低音，约 132BPM），开局后循环播放、结算时停掉。右下角静音按钮 + M 键，默认开着，状态存 localStorage（`cat-parkour-muted`）。AudioContext 只在第一次手势后创建，创建失败时静默跳过。
+- **猫皮肤选择**：标题屏加三只猫（橘猫 / 白猫 / 灰猫），点中即换，标题屏下方的猫实时换装；选择存 localStorage（`cat-parkour-skin`），下次打开还是上次选的那只。橘猫、白猫按视频里那两只猫的样子画：橘猫橘色带条纹，白猫纯白、蓝眼睛。
+
+验收（`verify.py` 新增覆盖，第一轮的全部用例照旧全过）：
+
+- 标题屏默认橘猫；点白猫 → `skin()` 变 white、localStorage 记 white；点灰猫 → gray；点回橘猫 → orange。
+- 静音：默认开着；按 M 关掉、localStorage 记 1；再按 M 打开；点右下角静音按钮开关各一次。
+- 点开始后 `bgmPlaying()` 为真（背景音乐循环中）。
+- 跳 / 二段跳 / 吃鱼 / 滑铲 / 攀爬 / 撞箱 / 掉坑后，`sfxLog()` 里分别出现 jump / doubleJump / fish / slide / climb / crash + gameover / pit（记的是触发意图，不依赖真机是否出声；无头环境也通过）。
+- **全程 0 控制台报错。VERDICT: PASS。**
+- 本轮一次通过，没修 bug（只修了一个验收脚本自己的问题：`click_canvas` 定义在皮肤测试之后，Python 报未绑定，把定义移到测试前面）。
+- **部署待办（2026-12-07 08:40 左右，本地已验过、线上还是旧版）**：本次会话的出口写权限被运行时限制挡住了（`backgroundEgressRestrictions: read_only_preparation`），`gh_put.py` 的 PUT 请求三次都失败（403 / 连接断开），GET 正常。线上 `main.js` 仍是第一轮的旧版（36,977 字节，含 `inPitFall` 6 处，无 `cat-parkour-muted` / `doubleJump` / `BGM_MELODY`）。重新部署只需在有写权限的会话里跑：
+  `cd ~/workspace/cat-parkour && for f in index.html src/main.js vendor/phaser.min.js DESIGN.md README.md; do python3 ~/workspace/opengame-snake-test/gh_put.py "cat-parkour/$f" "$f" "猫跑酷：加程序化音效+BGM+静音开关、三只猫皮肤选择"; done`
+  传完等 Pages 构建完成再 `curl` 验 200，并确认线上 `main.js` 含 `cat-parkour-muted` 即为新版。
